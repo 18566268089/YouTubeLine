@@ -79,6 +79,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 host: args["host"] as? String ?? "127.0.0.1",
                 port: args["port"] as? Int ?? 7890
             )
+            netQueue.async { YouTubeApi.shared.warmup() }
             return ["ok": true]
         case "proxyTest":
             return YouTubeApi.shared.proxyTest()

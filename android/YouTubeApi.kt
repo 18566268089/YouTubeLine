@@ -39,8 +39,13 @@ internal object YouTubeApi {
     private val VIDEO_ID_RE = Regex("^[A-Za-z0-9_-]{11}$")
     private val CHANNEL_ID_RE = Regex("^UC[A-Za-z0-9_-]{20,30}$")
     private val rssPool = Executors.newFixedThreadPool(4)
+    private val playerCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, JSONObject>>()
     @Volatile private var cachedVisitorData: String = ""
     @Volatile private var visitorFetchedAt: Long = 0L
+
+    fun warmup() {
+        runCatching { ensureVisitorData(false) }
+    }
 
     private fun ensureVisitorData(forceRefresh: Boolean = false): String {
         val now = System.currentTimeMillis()
@@ -173,16 +178,18 @@ internal object YouTubeApi {
         val body = JSONObject().put("context", webContext())
         if (continuation.isNotBlank()) {
             body.put("continuation", continuation)
-            if (category == "trending" || category == "tech") {
+            if (category == "home" || category == "trending" || category == "tech") {
                 return postInnerTube("search", body)
             }
-            val res = postInnerTube("browse", body)
-            if (res.has("error") && category == "home") {
-                return postInnerTube("search", body)
-            }
-            return res
+            return postInnerTube("browse", body)
         }
         when (category) {
+            "home" -> {
+                // Unauthenticated FEwhat_to_watch returns empty; go straight to popular weekly feed to halve cold-start latency.
+                body.put("query", "popular")
+                body.put("params", "EgIIAw==")
+                return postInnerTube("search", body)
+            }
             "trending" -> {
                 body.put("query", "trending")
                 body.put("params", "EgIIAg==")
@@ -197,19 +204,9 @@ internal object YouTubeApi {
                 body.put("params", "EgIIAw==")
                 return postInnerTube("search", body)
             }
-            else -> body.put("browseId", "FEwhat_to_watch")
+            else -> body.put("browseId", "UC-9-kyTW8ZkZNDHQJ6FgpwQ")
         }
-        val res = postInnerTube("browse", body)
-        // Anonymous FEwhat_to_watch often returns empty without watch history; FEtrending was retired by YouTube (HTTP 400).
-        // Fall back to verified popular weekly search feed instead.
-        if (category == "home" && (res.has("error") || !res.toString().contains("videoId"))) {
-            val fallback = JSONObject()
-                .put("context", webContext())
-                .put("query", "popular")
-                .put("params", "EgIIAw==")
-            return postInnerTube("search", fallback)
-        }
-        return res
+        return postInnerTube("browse", body)
     }
 
     private fun searchFilterParam(upload: String, duration: String, sort: String): String {
@@ -272,12 +269,10 @@ internal object YouTubeApi {
 
     private fun fetchDetail(videoId: String): JSONObject {
         if (!VIDEO_ID_RE.matches(videoId)) return JSONObject().put("error", "invalid_video_id")
-        val vd = ensureVisitorData()
         val nextBody = JSONObject().put("context", webContext()).put("videoId", videoId)
-        val playerBody = JSONObject().put("context", vrContext(vd)).put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
         val nextRes = postInnerTube("next", nextBody)
-        val playerRes = postInnerTube("player", playerBody, ua = ANDROID_VR_UA, clientNameHeader = "28", clientVersionHeader = "1.65.10", visitorData = vd)
-        return JSONObject().put("next", nextRes).put("player", playerRes)
+        val cached = playerCache[videoId]?.takeIf { System.currentTimeMillis() - it.first < 60_000L }?.second
+        return JSONObject().put("next", nextRes).put("player", cached ?: JSONObject.NULL)
     }
 
     private fun fetchComments(continuation: String): JSONObject {
@@ -366,6 +361,8 @@ internal object YouTubeApi {
                 val status = res.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
                 if (status != "OK") continue
                 val sd = res.optJSONObject("streamingData") ?: continue
+                if (playerCache.size > 16) playerCache.clear()
+                playerCache[videoId] = System.currentTimeMillis() to res
 
                 val vdObj = res.optJSONObject("videoDetails") ?: JSONObject()
                 val title = vdObj.optString("title", "")

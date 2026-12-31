@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.util.LruCache
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebMessage
@@ -28,8 +29,11 @@ class MainActivity : Activity() {
     private lateinit var playback: PlaybackController
     private lateinit var downloads: DownloadManager
     private val store by lazy { StateStore(filesDir) }
-    private val netPool = Executors.newFixedThreadPool(4)
+    private val netPool = Executors.newFixedThreadPool(8)
     private val diskPool = Executors.newSingleThreadExecutor()
+    private val coverCache = object : LruCache<String, Pair<String, ByteArray>>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Pair<String, ByteArray>): Int = value.second.size
+    }
     @Volatile private var port: WebMessagePort? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,13 +68,18 @@ class MainActivity : Activity() {
                     val stream = assets.open("index.html")
                     return WebResourceResponse("text/html", "UTF-8", stream)
                 }
-                // Proxy YouTube thumbnails through ProxyConfig so manual proxy works for images too!
+                // Only intercept thumbnails when manual custom proxy is active; otherwise let Chromium's HTTP/3 + disk cache handle them natively.
                 val host = u.host?.lowercase() ?: ""
-                if (u.scheme == "https" && (host.endsWith(".ytimg.com") || host.endsWith(".ggpht.com") || host.endsWith(".googleusercontent.com"))) {
+                if (ProxyConfig.spec().mode == "manual" && u.scheme == "https" && (host.endsWith(".ytimg.com") || host.endsWith(".ggpht.com") || host.endsWith(".googleusercontent.com"))) {
+                    val key = u.toString()
+                    coverCache.get(key)?.let { (mime, cachedBytes) ->
+                        return WebResourceResponse(mime, null, ByteArrayInputStream(cachedBytes))
+                    }
                     return runCatching {
-                        val (code, bytes) = ProxyConfig.fetchBytes(u.toString(), headers = mapOf("User-Agent" to YouTubeApi.WEB_UA), readTimeoutMs = 12000)
-                        if (code in 200..299) {
-                            val mime = if (u.toString().contains(".webp")) "image/webp" else if (u.toString().contains(".png")) "image/png" else "image/jpeg"
+                        val (code, bytes) = ProxyConfig.fetchBytes(key, headers = mapOf("User-Agent" to YouTubeApi.WEB_UA), readTimeoutMs = 12000)
+                        if (code in 200..299 && bytes.isNotEmpty()) {
+                            val mime = if (key.contains(".webp")) "image/webp" else if (key.contains(".png")) "image/png" else "image/jpeg"
+                            if (bytes.size <= 2 * 1024 * 1024) coverCache.put(key, mime to bytes)
                             WebResourceResponse(mime, null, ByteArrayInputStream(bytes))
                         } else null
                     }.getOrNull()
@@ -142,11 +151,13 @@ class MainActivity : Activity() {
                     args.optString("host", "127.0.0.1"),
                     args.optInt("port", 7890)
                 )
+                netPool.execute { YouTubeApi.warmup() }
                 JSONObject().put("ok", true)
             }
             "proxyTest" -> YouTubeApi.proxyTest()
             "update" -> AppUpdater.handle(this, args)
             "clearCovers" -> {
+                coverCache.evictAll()
                 runOnUiThread { web.clearCache(true) }
                 JSONObject().put("ok", true)
             }

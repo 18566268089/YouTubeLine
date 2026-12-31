@@ -87,9 +87,11 @@ internal object ProxyConfig {
                 }
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                if (code !in 200..299) conn.disconnect()
                 return code to bytes
-            } finally {
+            } catch (e: Exception) {
                 conn.disconnect()
+                throw e
             }
         }
         throw IOException("Too many redirects")

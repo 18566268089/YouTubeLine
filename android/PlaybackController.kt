@@ -26,6 +26,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -91,7 +92,10 @@ internal class PlaybackController(
 
     private fun ensurePlayer(): ExoPlayer {
         exo?.let { return it }
-        val p = ExoPlayer.Builder(activity).build()
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15000, 45000, 1000, 1800)
+            .build()
+        val p = ExoPlayer.Builder(activity).setLoadControl(loadControl).build()
         p.setVideoTextureView(texture)
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {

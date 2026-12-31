@@ -669,11 +669,19 @@
 
     commentsUI.reset(detail.video.id, detail.commentsContinuation);
     $('pCommentsList').innerHTML = '';
-    $('pCommentsStatus').textContent = detail.commentsContinuation ? '点击切换到评论区自动加载' : '该视频暂未开放评论或无评论';
-    if (!$('pCommentsPane').hidden && detail.commentsContinuation) loadCommentsBatch();
+    $('pCommentCount').textContent = '';
+    if (detail.commentsContinuation) {
+      // Preload first batch of comments immediately upon opening the video
+      $('pCommentCount').textContent = '(…)';
+      loadCommentsBatch();
+    } else {
+      $('pCommentsStatus').textContent = '该视频暂未开放评论或无评论';
+      $('pCommentsMore').hidden = true;
+    }
   }
 
   async function loadCommentsBatch() {
+    if (commentsUI.isLoading() || !commentsUI.hasMore()) return;
     $('pCommentsStatus').textContent = '正在加载评论...';
     $('pCommentsMore').hidden = true;
     await commentsUI.loadMore();
@@ -795,7 +803,7 @@
   // ---- Settings ----
   function openSettings() {
     const p = library.getState().prefs;
-    $('envBanner').textContent = `MyUT v0.2.2 · ${platform.name}`;
+    $('envBanner').textContent = `MyUT v0.2.3 · ${platform.name}`;
     $('prefTheme').value = p.theme || 'dark';
     $('prefProxyMode').value = p.proxyMode || 'system';
     $('prefProxyType').value = p.proxyType || 'http';

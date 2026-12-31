@@ -254,7 +254,23 @@ const player = (() => {
     }).catch(err => ({ ok: false, error: err && err.message || 'playback' }));
 
     const detailPromise = platform.feed({ kind: 'detail', videoId: video.id })
-      .catch(() => null);
+      .then(detailRaw => {
+        if (mySeq !== loadSeq || !detailRaw || detailRaw.error) return;
+        const parsed = ytParser.parseVideoDetail(detailRaw.next || detailRaw, detailRaw.player || null, video.id);
+        currentDetail = parsed;
+        currentVideo = Object.assign({}, currentVideo, parsed.video, {
+          title: parsed.video.title || currentVideo.title,
+          author: parsed.video.author || currentVideo.author,
+          channelId: parsed.video.channelId || currentVideo.channelId
+        });
+        if (parsed.video.durationSec > 0 && !durationSec) durationSec = parsed.video.durationSec;
+        library.recordWatch(currentVideo, positionSec, durationSec);
+        if (parsed.subtitles.length && !subtitleTracks.length) {
+          loadSubtitles(parsed.subtitles);
+        }
+        notify('detail');
+      })
+      .catch(() => {});
 
     const playRes = await playPromise;
     if (mySeq !== loadSeq) return;
@@ -280,23 +296,8 @@ const player = (() => {
       notify('embed');
     }
 
-    const detailRaw = await detailPromise;
-    if (mySeq !== loadSeq) return;
-    if (detailRaw && !detailRaw.error) {
-      const parsed = ytParser.parseVideoDetail(detailRaw.next || detailRaw, detailRaw.player || null, video.id);
-      currentDetail = parsed;
-      currentVideo = Object.assign({}, currentVideo, parsed.video, {
-        title: parsed.video.title || currentVideo.title,
-        author: parsed.video.author || currentVideo.author,
-        channelId: parsed.video.channelId || currentVideo.channelId
-      });
-      if (parsed.video.durationSec > 0 && !durationSec) durationSec = parsed.video.durationSec;
-      library.recordWatch(currentVideo, positionSec, durationSec);
-      if (parsed.subtitles.length && !subtitleTracks.length) {
-        loadSubtitles(parsed.subtitles);
-      }
-      notify('detail');
-    } else {
+    await detailPromise;
+    if (mySeq === loadSeq && !currentDetail) {
       library.recordWatch(currentVideo, positionSec, durationSec);
     }
   }

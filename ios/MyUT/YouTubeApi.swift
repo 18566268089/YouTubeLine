@@ -32,6 +32,11 @@ final class YouTubeApi {
     private let vdLock = NSLock()
     private var cachedVisitorData = ""
     private var visitorFetchedAt = Date.distantPast
+    private var playerCache: [String: (Date, [String: Any])] = [:]
+
+    func warmup() {
+        _ = ensureVisitorData(forceRefresh: false)
+    }
 
     private func ensureVisitorData(forceRefresh: Bool = false) -> String {
         vdLock.lock()
@@ -191,16 +196,16 @@ final class YouTubeApi {
         var body: [String: Any] = ["context": webContext()]
         if !continuation.isEmpty {
             body["continuation"] = continuation
-            if category == "trending" || category == "tech" {
+            if category == "home" || category == "trending" || category == "tech" {
                 return postInnerTube(endpoint: "search", payload: body)
             }
-            let res = postInnerTube(endpoint: "browse", payload: body)
-            if res["error"] != nil && category == "home" {
-                return postInnerTube(endpoint: "search", payload: body)
-            }
-            return res
+            return postInnerTube(endpoint: "browse", payload: body)
         }
         switch category {
+        case "home":
+            body["query"] = "popular"
+            body["params"] = "EgIIAw=="
+            return postInnerTube(endpoint: "search", payload: body)
         case "trending":
             body["query"] = "trending"
             body["params"] = "EgIIAg=="
@@ -214,23 +219,9 @@ final class YouTubeApi {
             body["params"] = "EgIIAw=="
             return postInnerTube(endpoint: "search", payload: body)
         default:
-            body["browseId"] = "FEwhat_to_watch"
+            body["browseId"] = "UC-9-kyTW8ZkZNDHQJ6FgpwQ"
         }
-        let res = postInnerTube(endpoint: "browse", payload: body)
-        let hasVideo: Bool = {
-            if res["error"] != nil { return false }
-            guard let raw = try? JSONSerialization.data(withJSONObject: res),
-                  let str = String(data: raw, encoding: .utf8) else { return false }
-            return str.contains("videoId")
-        }()
-        if category == "home" && !hasVideo {
-            return postInnerTube(endpoint: "search", payload: [
-                "context": webContext(),
-                "query": "popular",
-                "params": "EgIIAw=="
-            ])
-        }
-        return res
+        return postInnerTube(endpoint: "browse", payload: body)
     }
 
     private func searchFilterParam(upload: String, duration: String, sort: String) -> String {
@@ -299,17 +290,14 @@ final class YouTubeApi {
 
     private func fetchDetail(videoId: String) -> [String: Any] {
         guard isVideoId(videoId) else { return ["error": "invalid_video_id"] }
-        let vd = ensureVisitorData()
         let nextRes = postInnerTube(endpoint: "next", payload: ["context": webContext(), "videoId": videoId])
-        let playerRes = postInnerTube(
-            endpoint: "player",
-            payload: ["context": iosContext(vd: vd), "videoId": videoId, "contentCheckOk": true, "racyCheckOk": true],
-            ua: Self.iosUA,
-            clientNameHeader: "5",
-            clientVersionHeader: "20.10.4",
-            visitorData: vd
-        )
-        return ["next": nextRes, "player": playerRes]
+        vdLock.lock()
+        let cached = playerCache[videoId]
+        vdLock.unlock()
+        if let entry = cached, Date().timeIntervalSince(entry.0) < 60 {
+            return ["next": nextRes, "player": entry.1]
+        }
+        return ["next": nextRes]
     }
 
     private func fetchComments(continuation: String) -> [String: Any] {
@@ -402,6 +390,10 @@ final class YouTubeApi {
                 guard let ps = res["playabilityStatus"] as? [String: Any],
                       (ps["status"] as? String) == "OK",
                       let sd = res["streamingData"] as? [String: Any] else { continue }
+                vdLock.lock()
+                if playerCache.count > 16 { playerCache.removeAll() }
+                playerCache[videoId] = (Date(), res)
+                vdLock.unlock()
 
                 let vdObj = res["videoDetails"] as? [String: Any] ?? [:]
                 let title = vdObj["title"] as? String ?? ""
