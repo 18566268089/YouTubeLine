@@ -1,0 +1,10 @@
+build/
+dist/
+.gradle/
+.kotlin/
+.myut-debug.jks
+ios/build/
+ios/Resources/
+ios/MyUT.xcodeproj/
+*.tmp
+*.bak

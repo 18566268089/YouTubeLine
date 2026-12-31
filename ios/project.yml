@@ -1,0 +1,31 @@
+name: MyUT
+options:
+  bundleIdPrefix: app.myut
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "200"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+targets:
+  MyUT:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: MyUT
+        excludes:
+          - Info.plist
+      - path: Resources/index.html
+        buildPhase: resources
+    info:
+      path: MyUT/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.myut.mobile
+        PRODUCT_NAME: MyUT
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

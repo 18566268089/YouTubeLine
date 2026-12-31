@@ -1,0 +1,5 @@
+{
+  "platform": ["platform"],
+  "yt": ["yt/url", "yt/parser", "yt/subtitles"],
+  "core": ["library", "player", "comments", "downloads", "updater", "app"]
+}
