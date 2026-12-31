@@ -100,7 +100,7 @@ const player = (() => {
       if (mySeq !== loadSeq) return;
       primaryCues = ytSubtitles.parseAuto(res && (res.body || res.data));
 
-      const wantsBilingual = bilingual && track.isTranslatable && !/^zh/i.test(track.lang || '');
+      const wantsBilingual = bilingual && !/^zh/i.test(track.lang || '');
       if (wantsBilingual) {
         const zhRes = await platform.feed({
           kind: 'subtitle',

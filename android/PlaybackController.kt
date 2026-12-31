@@ -16,6 +16,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.util.Rational
+import android.view.Gravity
 import android.view.TextureView
 import android.view.View
 import android.view.WindowInsets
@@ -25,6 +26,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -64,6 +66,10 @@ internal class PlaybackController(
     @Volatile private var isAudioOnly: Boolean = false
     @Volatile private var activeSessionSeq: Int = 0
     @Volatile private var endedSent: Boolean = false
+    @Volatile private var videoWidth: Int = 16
+    @Volatile private var videoHeight: Int = 9
+    @Volatile private var stageWidth: Int = 1
+    @Volatile private var stageHeight: Int = 1
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -74,7 +80,7 @@ internal class PlaybackController(
     }
 
     init {
-        videoStage.addView(texture, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        videoStage.addView(texture, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
         container.addView(videoStage, 0, FrameLayout.LayoutParams(1, 1))
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -116,6 +122,14 @@ internal class PlaybackController(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 syncNotification()
                 emitEvent("playback", stateJson())
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoWidth = videoSize.width
+                    videoHeight = videoSize.height
+                    applyVideoAspectRatio()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -185,6 +199,23 @@ internal class PlaybackController(
         if (bgPlayEnabled && currentVideoId.isNotBlank() && (playing || MediaPlaybackService.running)) {
             MediaPlaybackService.startOrUpdate(activity)
         }
+    }
+
+    private fun applyVideoAspectRatio() {
+        val sw = stageWidth
+        val sh = stageHeight
+        val vw = videoWidth
+        val vh = videoHeight
+        if (sw <= 1 || sh <= 1 || vw <= 0 || vh <= 0) return
+        val stageRatio = sw.toDouble() / sh.toDouble()
+        val videoRatio = vw.toDouble() / vh.toDouble()
+        val (tw, th) = if (videoRatio > stageRatio) {
+            sw to (sw / videoRatio).toInt().coerceAtLeast(1)
+        } else {
+            (sh * videoRatio).toInt().coerceAtLeast(1) to sh
+        }
+        val lp = FrameLayout.LayoutParams(tw, th, Gravity.CENTER)
+        texture.layoutParams = lp
     }
 
     private fun pickVariant(res: ResolvedPlayback, requested: String, audioOnly: Boolean): StreamVariant? {
@@ -343,6 +374,8 @@ internal class PlaybackController(
                     if (!visible) {
                         videoStage.visibility = View.GONE
                     } else {
+                        stageWidth = w
+                        stageHeight = h
                         val lp = (videoStage.layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(w, h)
                         lp.width = w
                         lp.height = h
@@ -350,6 +383,8 @@ internal class PlaybackController(
                         lp.topMargin = y
                         videoStage.layoutParams = lp
                         videoStage.visibility = View.VISIBLE
+                        applyVideoAspectRatio()
+                        exo?.setVideoTextureView(texture)
                     }
                 }
                 JSONObject().put("ok", true)

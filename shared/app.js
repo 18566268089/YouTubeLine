@@ -47,6 +47,7 @@
     const vp = $('nativeViewport');
     const st = player.snapshot();
     const showNative = !sheet.hidden && !st.minimized && !st.usingEmbed && !st.audioOnly && !!st.video;
+    document.documentElement.classList.toggle('native-video', showNative);
     document.body.classList.toggle('native-video', showNative);
     if (!showNative) {
       player.setBounds(null, false);
@@ -803,7 +804,7 @@
   // ---- Settings ----
   function openSettings() {
     const p = library.getState().prefs;
-    $('envBanner').textContent = `MyUT v0.2.4 · ${platform.name}`;
+    $('envBanner').textContent = `MyUT v0.2.5 · ${platform.name}`;
     $('prefTheme').value = p.theme || 'dark';
     $('prefProxyMode').value = p.proxyMode || 'system';
     $('prefProxyType').value = p.proxyType || 'http';

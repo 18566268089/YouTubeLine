@@ -432,7 +432,17 @@ button { cursor: pointer; }
 .dl-bar { width: 100%; height: 6px; accent-color: var(--accent); margin-top: 6px; }
 
 /* Player Sheet */
-body.native-video, body.native-video #app { background: transparent; }
+html.native-video,
+html.native-video body,
+html.native-video #app,
+body.native-video,
+body.native-video #app {
+  background: transparent !important;
+}
+html.native-video #topbar,
+html.native-video #content,
+html.native-video #bottomNav,
+html.native-video #miniPlayer,
 body.native-video #topbar,
 body.native-video #content,
 body.native-video #bottomNav,
@@ -449,8 +459,11 @@ body.native-video #miniPlayer {
   flex-direction: column;
   padding-top: var(--safe-top);
 }
-body.native-video .player-sheet { background: transparent; }
-body.native-video .player-sheet .stage-wrap { background: transparent; }
+html.native-video .player-sheet,
+body.native-video .player-sheet { background: transparent !important; }
+html.native-video .player-sheet .stage-wrap,
+body.native-video .player-sheet .stage-wrap { background: transparent !important; }
+html.native-video .player-sheet .player-body,
 body.native-video .player-sheet .player-body { background: var(--bg); }
 .player-sheet.fullscreen { padding-top: 0; }
 .player-sheet.fullscreen .player-body { display: none; }

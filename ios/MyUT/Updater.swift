@@ -3,7 +3,7 @@ import Foundation
 final class AppUpdater {
     static let shared = AppUpdater()
     static let repo = "18566268089/YouTubeLine"
-    private let userAgent = "MyUT-Updater/0.2.4"
+    private let userAgent = "MyUT-Updater/0.2.5"
 
     private var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.0"
