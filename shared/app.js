@@ -750,6 +750,7 @@
     } else if (type === 'minimize') {
       $('playerSheet').hidden = true;
       $('miniPlayer').hidden = !st.video;
+      syncViewportBounds();
       renderPlayerMeta();
       renderPlayerControls();
     } else if (type === 'expand') {
@@ -761,6 +762,7 @@
       $('playerSheet').hidden = true;
       $('miniPlayer').hidden = true;
       $('embedFrame').removeAttribute('src');
+      syncViewportBounds();
     } else if (type === 'fullscreen' || type === 'ready' || type === 'embed' || type === 'state') {
       renderPlayerControls();
       requestAnimationFrame(syncViewportBounds);
@@ -804,7 +806,7 @@
   // ---- Settings ----
   function openSettings() {
     const p = library.getState().prefs;
-    $('envBanner').textContent = `MyUT v0.2.5 · ${platform.name}`;
+    $('envBanner').textContent = `MyUT v0.2.6 · ${platform.name}`;
     $('prefTheme').value = p.theme || 'dark';
     $('prefProxyMode').value = p.proxyMode || 'system';
     $('prefProxyType').value = p.proxyType || 'http';
@@ -1120,6 +1122,10 @@
     // Handle Android back button via native event
     platform.onNativeEvent((ev) => {
       if (ev === 'back') {
+        for (const id of ['actionModal', 'updateDialog', 'settingsModal']) {
+          const dlg = $(id);
+          if (dlg && dlg.open) { dlg.close(); return; }
+        }
         const st = player.snapshot();
         if (st.fullscreen) { player.toggleFullscreen(); return; }
         if (!$('playerSheet').hidden && !st.minimized) { player.minimize(); return; }
