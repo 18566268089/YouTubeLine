@@ -22,6 +22,7 @@
   let suggestTimer = null;
   let lastTapTime = 0;
   let lastTapSide = '';
+  let singleTapTimer = null;
   let longPressTimer = null;
   let speedBeforeHold = 1;
 
@@ -555,15 +556,20 @@
     requestAnimationFrame(syncViewportBounds);
   }
 
+  function hideHud() {
+    hudVisible = false;
+    clearTimeout(hudTimer);
+    $('playerGesture').classList.add('hud-hidden');
+  }
+
   function showHud(autoHide = true) {
     hudVisible = true;
     $('playerGesture').classList.remove('hud-hidden');
     clearTimeout(hudTimer);
-    if (autoHide && player.snapshot().playing) {
+    if (autoHide && !seekingDrag) {
       hudTimer = setTimeout(() => {
-        hudVisible = false;
-        $('playerGesture').classList.add('hud-hidden');
-      }, 3200);
+        if (player.snapshot().playing && !seekingDrag) hideHud();
+      }, 3000);
     }
   }
 
@@ -763,7 +769,16 @@
       $('miniPlayer').hidden = true;
       $('embedFrame').removeAttribute('src');
       syncViewportBounds();
-    } else if (type === 'fullscreen' || type === 'ready' || type === 'embed' || type === 'state') {
+    } else if (type === 'fullscreen') {
+      renderPlayerControls();
+      requestAnimationFrame(syncViewportBounds);
+      setTimeout(syncViewportBounds, 160);
+      setTimeout(syncViewportBounds, 380);
+    } else if (type === 'ready') {
+      renderPlayerControls();
+      showHud(true);
+      requestAnimationFrame(syncViewportBounds);
+    } else if (type === 'embed' || type === 'state') {
       renderPlayerControls();
       requestAnimationFrame(syncViewportBounds);
     } else {
@@ -806,7 +821,7 @@
   // ---- Settings ----
   function openSettings() {
     const p = library.getState().prefs;
-    $('envBanner').textContent = `MyUT v0.2.7 · ${platform.name}`;
+    $('envBanner').textContent = `MyUT v0.2.8 · ${platform.name}`;
     $('prefTheme').value = p.theme || 'dark';
     $('prefProxyMode').value = p.proxyMode || 'system';
     $('prefProxyType').value = p.proxyType || 'http';
@@ -941,12 +956,13 @@
     $('playerGesture').addEventListener('pointerup', endHold);
     $('playerGesture').addEventListener('pointercancel', endHold);
     $('playerGesture').addEventListener('click', e => {
-      if (e.target.closest('button, input')) return;
+      if (hudVisible && e.target.closest('button, input')) return;
       const rect = $('playerGesture').getBoundingClientRect();
       const relX = (e.clientX - rect.left) / rect.width;
       const side = relX < 0.35 ? 'left' : relX > 0.65 ? 'right' : 'mid';
       const now = Date.now();
       if (now - lastTapTime < 280 && side === lastTapSide) {
+        clearTimeout(singleTapTimer);
         lastTapTime = 0;
         if (side === 'left') { player.seekBy(-10); flashSeekToast('⏪ -10 秒'); }
         else if (side === 'right') { player.seekBy(10); flashSeekToast('⏩ +10 秒'); }
@@ -955,20 +971,22 @@
       }
       lastTapTime = now;
       lastTapSide = side;
-      if (hudVisible) {
-        hudVisible = false;
-        $('playerGesture').classList.add('hud-hidden');
-      } else {
-        showHud(true);
-      }
+      clearTimeout(singleTapTimer);
+      singleTapTimer = setTimeout(() => {
+        if (hudVisible) hideHud();
+        else showHud(true);
+      }, 240);
     });
 
-    $('pMinimizeBtn').onclick = () => player.minimize();
+    $('pMinimizeBtn').onclick = () => {
+      if (player.snapshot().fullscreen) player.toggleFullscreen();
+      else player.minimize();
+    };
     $('pBackBtn').onclick = () => player.minimize();
     $('pPlayBtn').onclick = () => { player.togglePlay(); showHud(true); };
-    $('pRewBtn').onclick = () => { player.seekBy(-10); flashSeekToast('⏪ -10 秒'); };
-    $('pFwdBtn').onclick = () => { player.seekBy(10); flashSeekToast('⏩ +10 秒'); };
-    $('pFullBtn').onclick = () => player.toggleFullscreen();
+    $('pRewBtn').onclick = () => { player.seekBy(-10); flashSeekToast('⏪ -10 秒'); showHud(true); };
+    $('pFwdBtn').onclick = () => { player.seekBy(10); flashSeekToast('⏩ +10 秒'); showHud(true); };
+    $('pFullBtn').onclick = () => { player.toggleFullscreen(); showHud(true); };
     $('pPipBtn').onclick = () => player.enterPip();
     $('pAudioToggleBtn').onclick = () => {
       const st = player.snapshot();
@@ -1018,6 +1036,7 @@
 
     $('pSeek').oninput = () => {
       seekingDrag = true;
+      clearTimeout(hudTimer);
       const st = player.snapshot();
       if (st.durationSec > 0) {
         $('pTimeCur').textContent = ytParser.formatDuration((Number($('pSeek').value) / 1000) * st.durationSec);
@@ -1027,6 +1046,7 @@
       const st = player.snapshot();
       seekingDrag = false;
       if (st.durationSec > 0) player.seekTo((Number($('pSeek').value) / 1000) * st.durationSec);
+      showHud(true);
     };
 
     $('pChannelTap').onclick = () => {

@@ -465,10 +465,6 @@ html.native-video .player-sheet .stage-wrap,
 body.native-video .player-sheet .stage-wrap { background: transparent !important; }
 html.native-video .player-sheet .player-body,
 body.native-video .player-sheet .player-body { background: var(--bg); }
-.player-sheet.fullscreen { padding-top: 0; }
-.player-sheet.fullscreen .player-body { display: none; }
-.player-sheet.fullscreen .stage-wrap { flex: 1; height: 100vh; }
-.player-sheet.fullscreen .native-viewport { aspect-ratio: auto; height: 100%; }
 
 .stage-wrap { flex: none; background: #000; position: relative; }
 .native-viewport {
@@ -478,6 +474,15 @@ body.native-video .player-sheet .player-body { background: var(--bg); }
   max-height: 44vh;
   background: transparent;
   overflow: hidden;
+}
+.player-sheet.fullscreen { padding: 0 !important; }
+.player-sheet.fullscreen .player-body { display: none !important; }
+.player-sheet.fullscreen .stage-wrap { flex: 1 1 auto !important; width: 100vw; height: 100vh; height: 100dvh; }
+.player-sheet.fullscreen .native-viewport {
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
 }
 .native-viewport.embed-mode { background: #000; }
 .native-viewport iframe { width: 100%; height: 100%; border: 0; }
@@ -523,6 +528,10 @@ body.native-video .player-sheet .player-body { background: var(--bg); }
   transition: opacity 0.2s;
 }
 .player-gesture.hud-hidden { opacity: 0; }
+.player-gesture.hud-hidden button,
+.player-gesture.hud-hidden input {
+  pointer-events: none !important;
+}
 .hud-top, .hud-bottom { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
 .hud-right { margin-left: auto; display: flex; gap: 4px; }
 .hud-center { display: flex; align-items: center; justify-content: center; gap: 28px; }

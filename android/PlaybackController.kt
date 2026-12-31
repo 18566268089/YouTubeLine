@@ -441,6 +441,11 @@ internal class PlaybackController(
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+        if (enabled) {
+            container.setPadding(0, 0, 0, 0)
+        } else {
+            container.requestApplyInsets()
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             val ctrl = activity.window.insetsController
             if (enabled) {
@@ -451,6 +456,8 @@ internal class PlaybackController(
             }
         }
     }
+
+    fun isInFullscreen(): Boolean = isFullscreen
 
     fun tryEnterPip(): Boolean {
         if (currentVideoId.isBlank() || exo?.isPlaying != true || isAudioOnly) return false

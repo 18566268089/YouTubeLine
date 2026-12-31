@@ -44,7 +44,9 @@ class MainActivity : Activity() {
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0F1014"))
             setOnApplyWindowInsetsListener { view, insets ->
-                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                if (::playback.isInitialized && playback.isInFullscreen()) {
+                    view.setPadding(0, 0, 0, 0)
+                } else if (android.os.Build.VERSION.SDK_INT >= 30) {
                     val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
                     view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 } else {
