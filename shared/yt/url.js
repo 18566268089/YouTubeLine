@@ -81,7 +81,7 @@ const ytUrl = (() => {
   }
 
   function embedUrl(videoId) {
-    return isValidVideoId(videoId) ? 'https://www.youtube-nocookie.com/embed/' + videoId + '?autoplay=1&rel=0&playsinline=1' : '';
+    return isValidVideoId(videoId) ? 'https://www.youtube-nocookie.com/embed/' + videoId + '?autoplay=1&rel=0&playsinline=1&origin=https%3A%2F%2Fmyut.invalid' : '';
   }
 
   function thumbUrl(videoId, quality = 'hqdefault') {

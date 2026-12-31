@@ -795,7 +795,7 @@
   // ---- Settings ----
   function openSettings() {
     const p = library.getState().prefs;
-    $('envBanner').textContent = `MyUT v0.2.1 · ${platform.name}`;
+    $('envBanner').textContent = `MyUT v0.2.2 · ${platform.name}`;
     $('prefTheme').value = p.theme || 'dark';
     $('prefProxyMode').value = p.proxyMode || 'system';
     $('prefProxyType').value = p.proxyType || 'http';
@@ -953,6 +953,7 @@
     });
 
     $('pMinimizeBtn').onclick = () => player.minimize();
+    $('pBackBtn').onclick = () => player.minimize();
     $('pPlayBtn').onclick = () => { player.togglePlay(); showHud(true); };
     $('pRewBtn').onclick = () => { player.seekBy(-10); flashSeekToast('⏪ -10 秒'); };
     $('pFwdBtn').onclick = () => { player.seekBy(10); flashSeekToast('⏩ +10 秒'); };

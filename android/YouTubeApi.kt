@@ -33,12 +33,48 @@ internal data class ResolvedPlayback(
 internal object YouTubeApi {
     const val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-    const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     private const val INNERTUBE = "https://www.youtube.com/youtubei/v1"
 
     private val VIDEO_ID_RE = Regex("^[A-Za-z0-9_-]{11}$")
     private val CHANNEL_ID_RE = Regex("^UC[A-Za-z0-9_-]{20,30}$")
     private val rssPool = Executors.newFixedThreadPool(4)
+    @Volatile private var cachedVisitorData: String = ""
+    @Volatile private var visitorFetchedAt: Long = 0L
+
+    private fun ensureVisitorData(forceRefresh: Boolean = false): String {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cachedVisitorData.isNotBlank() && now - visitorFetchedAt < 30 * 60 * 1000L) {
+            return cachedVisitorData
+        }
+        val body = JSONObject().put(
+            "context",
+            JSONObject().put(
+                "client",
+                JSONObject()
+                    .put("clientName", "ANDROID_VR")
+                    .put("clientVersion", "1.65.10")
+                    .put("hl", "zh-CN")
+                    .put("gl", "US")
+            )
+        )
+        val res = runCatching {
+            val (code, bytes) = ProxyConfig.fetchBytes(
+                "$INNERTUBE/visitor_id?prettyPrint=false",
+                method = "POST",
+                headers = mapOf("Content-Type" to "application/json", "User-Agent" to ANDROID_VR_UA),
+                body = body.toString().toByteArray(Charsets.UTF_8),
+                readTimeoutMs = 12000
+            )
+            if (code in 200..299) JSONObject(String(bytes, Charsets.UTF_8)) else null
+        }.getOrNull()
+        val vd = res?.optJSONObject("responseContext")?.optString("visitorData", "") ?: ""
+        if (vd.isNotBlank()) {
+            cachedVisitorData = vd
+            visitorFetchedAt = now
+        }
+        return cachedVisitorData
+    }
 
     private fun webContext(): JSONObject = JSONObject().put(
         "client",
@@ -50,9 +86,8 @@ internal object YouTubeApi {
             .put("utcOffsetMinutes", 480)
     )
 
-    private fun iosContext(): JSONObject = JSONObject().put(
-        "client",
-        JSONObject()
+    private fun iosContext(vd: String): JSONObject {
+        val c = JSONObject()
             .put("clientName", "IOS")
             .put("clientVersion", "20.10.4")
             .put("deviceMake", "Apple")
@@ -61,13 +96,14 @@ internal object YouTubeApi {
             .put("osVersion", "18.3.2.22D82")
             .put("hl", "zh-CN")
             .put("gl", "US")
-    )
+        if (vd.isNotBlank()) c.put("visitorData", vd)
+        return JSONObject().put("client", c)
+    }
 
-    private fun vrContext(): JSONObject = JSONObject().put(
-        "client",
-        JSONObject()
+    private fun vrContext(vd: String): JSONObject {
+        val c = JSONObject()
             .put("clientName", "ANDROID_VR")
-            .put("clientVersion", "1.60.19")
+            .put("clientVersion", "1.65.10")
             .put("deviceMake", "Oculus")
             .put("deviceModel", "Quest 3")
             .put("androidSdkVersion", 32)
@@ -75,18 +111,31 @@ internal object YouTubeApi {
             .put("osVersion", "12L")
             .put("hl", "zh-CN")
             .put("gl", "US")
-    )
+        if (vd.isNotBlank()) c.put("visitorData", vd)
+        return JSONObject().put("client", c)
+    }
 
-    private fun postInnerTube(endpoint: String, payload: JSONObject, ua: String = WEB_UA, clientNameHeader: String = "1", clientVersionHeader: String = "2.20250401.00.00"): JSONObject {
-        val headers = mapOf(
-            "Content-Type" to "application/json",
-            "User-Agent" to ua,
-            "Origin" to "https://www.youtube.com",
-            "Referer" to "https://www.youtube.com/",
-            "X-YouTube-Client-Name" to clientNameHeader,
-            "X-YouTube-Client-Version" to clientVersionHeader,
-            "Accept-Language" to "zh-CN,zh;q=0.9,en;q=0.8"
-        )
+    private fun postInnerTube(
+        endpoint: String,
+        payload: JSONObject,
+        ua: String = WEB_UA,
+        clientNameHeader: String = "1",
+        clientVersionHeader: String = "2.20250401.00.00",
+        visitorData: String = ""
+    ): JSONObject {
+        val headers = LinkedHashMap<String, String>()
+        headers["Content-Type"] = "application/json"
+        headers["User-Agent"] = ua
+        headers["X-YouTube-Client-Name"] = clientNameHeader
+        headers["X-YouTube-Client-Version"] = clientVersionHeader
+        headers["Accept-Language"] = "zh-CN,zh;q=0.9,en;q=0.8"
+        if (clientNameHeader == "1") {
+            headers["Origin"] = "https://www.youtube.com"
+            headers["Referer"] = "https://www.youtube.com/"
+        }
+        if (visitorData.isNotBlank()) {
+            headers["X-Goog-Visitor-Id"] = visitorData
+        }
         val (code, bytes) = ProxyConfig.fetchBytes(
             "$INNERTUBE/$endpoint?prettyPrint=false",
             method = "POST",
@@ -223,10 +272,11 @@ internal object YouTubeApi {
 
     private fun fetchDetail(videoId: String): JSONObject {
         if (!VIDEO_ID_RE.matches(videoId)) return JSONObject().put("error", "invalid_video_id")
+        val vd = ensureVisitorData()
         val nextBody = JSONObject().put("context", webContext()).put("videoId", videoId)
-        val playerBody = JSONObject().put("context", vrContext()).put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
+        val playerBody = JSONObject().put("context", vrContext(vd)).put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
         val nextRes = postInnerTube("next", nextBody)
-        val playerRes = postInnerTube("player", playerBody, ua = ANDROID_VR_UA, clientNameHeader = "28", clientVersionHeader = "1.60.19")
+        val playerRes = postInnerTube("player", playerBody, ua = ANDROID_VR_UA, clientNameHeader = "28", clientVersionHeader = "1.65.10", visitorData = vd)
         return JSONObject().put("next", nextRes).put("player", playerRes)
     }
 
@@ -296,108 +346,107 @@ internal object YouTubeApi {
     fun resolvePlayback(videoId: String): ResolvedPlayback? {
         if (!VIDEO_ID_RE.matches(videoId)) return null
 
-        val attempts = listOf(
-            Triple("ANDROID_VR", ANDROID_VR_UA, Triple("28", "1.60.19", vrContext())),
-            Triple("IOS", IOS_UA, Triple("5", "20.10.4", iosContext()))
-        )
+        for (round in 0..1) {
+            val vd = ensureVisitorData(forceRefresh = round > 0)
+            val attempts = listOf(
+                Triple("ANDROID_VR", ANDROID_VR_UA, Triple("28", "1.65.10", vrContext(vd))),
+                Triple("IOS", IOS_UA, Triple("5", "20.10.4", iosContext(vd)))
+            )
 
-        for ((label, ua, meta) in attempts) {
-            val (clientId, clientVer, ctx) = meta
-            val body = JSONObject()
-                .put("context", ctx)
-                .put("videoId", videoId)
-                .put("contentCheckOk", true)
-                .put("racyCheckOk", true)
-            val res = runCatching { postInnerTube("player", body, ua = ua, clientNameHeader = clientId, clientVersionHeader = clientVer) }.getOrNull()
-                ?: continue
-            val status = res.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
-            if (status != "OK") continue
-            val sd = res.optJSONObject("streamingData") ?: continue
+            for ((label, ua, meta) in attempts) {
+                val (clientId, clientVer, ctx) = meta
+                val body = JSONObject()
+                    .put("context", ctx)
+                    .put("videoId", videoId)
+                    .put("contentCheckOk", true)
+                    .put("racyCheckOk", true)
+                val res = runCatching {
+                    postInnerTube("player", body, ua = ua, clientNameHeader = clientId, clientVersionHeader = clientVer, visitorData = vd)
+                }.getOrNull() ?: continue
+                val status = res.optJSONObject("playabilityStatus")?.optString("status", "") ?: ""
+                if (status != "OK") continue
+                val sd = res.optJSONObject("streamingData") ?: continue
 
-            val vd = res.optJSONObject("videoDetails") ?: JSONObject()
-            val title = vd.optString("title", "")
-            val author = vd.optString("author", "")
-            val durationSec = vd.optString("lengthSeconds", "0").toIntOrNull() ?: 0
-            val isLive = vd.optBoolean("isLiveContent", false)
-            val subtitles = extractSubtitles(res)
+                val vdObj = res.optJSONObject("videoDetails") ?: JSONObject()
+                val title = vdObj.optString("title", "")
+                val author = vdObj.optString("author", "")
+                val durationSec = vdObj.optString("lengthSeconds", "0").toIntOrNull() ?: 0
+                val isLive = vdObj.optBoolean("isLiveContent", false)
+                val subtitles = extractSubtitles(res)
 
-            val variants = mutableListOf<StreamVariant>()
+                val variants = mutableListOf<StreamVariant>()
 
-            // 1. Live or IOS HLS manifest
-            val hls = sd.optString("hlsManifestUrl", "")
-            if (hls.startsWith("https://")) {
-                variants.add(StreamVariant("自动 (HLS)", 1080, hls, "", isHls = true, userAgent = ua))
-            }
+                val hls = sd.optString("hlsManifestUrl", "")
+                if (hls.startsWith("https://")) {
+                    variants.add(StreamVariant("自动 (HLS)", 1080, hls, "", isHls = true, userAgent = ua))
+                }
 
-            // 2. Adaptive audio + video streams (DASH 1080p/1440p/4K)
-            val adaptive = sd.optJSONArray("adaptiveFormats") ?: JSONArray()
-            var bestAudioUrl = ""
-            var bestAudioBitrate = -1
-            var bestAudioMime = "audio/mp4"
-            val videoCandidates = LinkedHashMap<Int, Pair<Int, Pair<String, String>>>() // height -> (bitrate, (url, mime))
+                val adaptive = sd.optJSONArray("adaptiveFormats") ?: JSONArray()
+                var bestAudioUrl = ""
+                var bestAudioBitrate = -1
+                var bestAudioMime = "audio/mp4"
+                val videoCandidates = LinkedHashMap<Int, Pair<Int, Pair<String, String>>>()
 
-            for (i in 0 until adaptive.length()) {
-                val f = adaptive.optJSONObject(i) ?: continue
-                val url = f.optString("url", "")
-                if (!url.startsWith("https://")) continue
-                val mime = f.optString("mimeType", "")
-                val bitrate = f.optInt("bitrate", 0)
-                if (mime.startsWith("audio/")) {
-                    // Prefer M4A (AAC) for universal MediaMuxer + ExoPlayer compatibility
-                    val bonus = if (mime.contains("mp4a")) 500000 else 0
-                    if (bitrate + bonus > bestAudioBitrate) {
-                        bestAudioBitrate = bitrate + bonus
-                        bestAudioUrl = url
-                        bestAudioMime = mime.substringBefore(";")
+                for (i in 0 until adaptive.length()) {
+                    val f = adaptive.optJSONObject(i) ?: continue
+                    val url = f.optString("url", "")
+                    if (!url.startsWith("https://")) continue
+                    val mime = f.optString("mimeType", "")
+                    val bitrate = f.optInt("bitrate", 0)
+                    if (mime.startsWith("audio/")) {
+                        val bonus = if (mime.contains("mp4a")) 500000 else 0
+                        if (bitrate + bonus > bestAudioBitrate) {
+                            bestAudioBitrate = bitrate + bonus
+                            bestAudioUrl = url
+                            bestAudioMime = mime.substringBefore(";")
+                        }
+                    } else if (mime.startsWith("video/")) {
+                        val h = f.optInt("height", 0)
+                        if (h <= 0) continue
+                        val score = bitrate + if (mime.contains("avc1")) 5_000_000 else if (mime.contains("mp4")) 2_000_000 else 0
+                        val prev = videoCandidates[h]
+                        if (prev == null || score > prev.first) {
+                            videoCandidates[h] = score to (url to mime.substringBefore(";"))
+                        }
                     }
-                } else if (mime.startsWith("video/")) {
-                    val h = f.optInt("height", 0)
-                    if (h <= 0) continue
-                    // Prefer H.264/MP4 for hardware decode & MediaMuxer compatibility
-                    val score = bitrate + if (mime.contains("avc1")) 5_000_000 else if (mime.contains("mp4")) 2_000_000 else 0
-                    val prev = videoCandidates[h]
-                    if (prev == null || score > prev.first) {
-                        videoCandidates[h] = score to (url to mime.substringBefore(";"))
+                }
+
+                if (bestAudioUrl.isNotBlank()) {
+                    val heights = videoCandidates.keys.sortedDescending()
+                    for (h in heights) {
+                        val (vUrl, vMime) = videoCandidates[h]!!.second
+                        variants.add(StreamVariant("${h}p", h, vUrl, bestAudioUrl, isHls = false, mimeType = vMime, userAgent = ua))
                     }
                 }
-            }
 
-            if (bestAudioUrl.isNotBlank()) {
-                val heights = videoCandidates.keys.sortedDescending()
-                for (h in heights) {
-                    val (vUrl, vMime) = videoCandidates[h]!!.second
-                    variants.add(StreamVariant("${h}p", h, vUrl, bestAudioUrl, isHls = false, mimeType = vMime, userAgent = ua))
+                val formats = sd.optJSONArray("formats") ?: JSONArray()
+                for (i in 0 until formats.length()) {
+                    val f = formats.optJSONObject(i) ?: continue
+                    val url = f.optString("url", "")
+                    if (!url.startsWith("https://")) continue
+                    val h = f.optInt("height", 360)
+                    if (variants.none { !it.isHls && it.height == h }) {
+                        variants.add(StreamVariant("${h}p", h, url, "", isHls = false, mimeType = "video/mp4", userAgent = ua))
+                    }
                 }
-            }
 
-            // 3. Progressive muxed formats (fallback 360p/720p)
-            val formats = sd.optJSONArray("formats") ?: JSONArray()
-            for (i in 0 until formats.length()) {
-                val f = formats.optJSONObject(i) ?: continue
-                val url = f.optString("url", "")
-                if (!url.startsWith("https://")) continue
-                val h = f.optInt("height", 360)
-                if (variants.none { !it.isHls && it.height == h }) {
-                    variants.add(StreamVariant("${h}p", h, url, "", isHls = false, mimeType = "video/mp4", userAgent = ua))
+                val audioOnlyVariant = if (bestAudioUrl.isNotBlank()) {
+                    StreamVariant("纯音频", 0, "", bestAudioUrl, isAudioOnly = true, mimeType = bestAudioMime, userAgent = ua)
+                } else null
+
+                if (variants.isNotEmpty() || audioOnlyVariant != null) {
+                    return ResolvedPlayback(
+                        videoId = videoId,
+                        title = title,
+                        author = author,
+                        durationSec = durationSec,
+                        isLive = isLive,
+                        engine = "InnerTube $label",
+                        variants = variants,
+                        audioStream = audioOnlyVariant,
+                        subtitles = subtitles
+                    )
                 }
-            }
-
-            val audioOnlyVariant = if (bestAudioUrl.isNotBlank()) {
-                StreamVariant("纯音频", 0, "", bestAudioUrl, isAudioOnly = true, mimeType = bestAudioMime, userAgent = ua)
-            } else null
-
-            if (variants.isNotEmpty() || audioOnlyVariant != null) {
-                return ResolvedPlayback(
-                    videoId = videoId,
-                    title = title,
-                    author = author,
-                    durationSec = durationSec,
-                    isLive = isLive,
-                    engine = "InnerTube $label",
-                    variants = variants,
-                    audioStream = audioOnlyVariant,
-                    subtitles = subtitles
-                )
             }
         }
         return null

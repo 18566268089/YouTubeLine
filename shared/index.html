@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="referrer" content="no-referrer">
-<title>MyUT 0.2.1</title>
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>MyUT 0.2.2</title>
 <style>/*STYLE*/</style>
 </head>
 <body data-theme="dark">
@@ -154,7 +154,7 @@
   <section id="playerSheet" class="player-sheet" hidden>
     <div id="playerStageWrap" class="stage-wrap">
       <div id="nativeViewport" class="native-viewport">
-        <iframe id="embedFrame" hidden allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+        <iframe id="embedFrame" hidden referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
         <div id="audioPoster" class="audio-poster" hidden>
           <img id="audioPosterImg" alt="">
           <span class="badge-red">纯音频播放中</span>
@@ -209,6 +209,7 @@
       </div>
 
       <div class="p-actions">
+        <button id="pBackBtn" type="button" class="action-pill">⌄ 收起</button>
         <button id="pFavBtn" type="button" class="action-pill">☆ 收藏</button>
         <button id="pQueueBtn" type="button" class="action-pill">＋ 队列</button>
         <button id="pDlBtn" type="button" class="action-pill">↓ 下载</button>
@@ -342,7 +343,7 @@
       <div class="row-gap" style="justify-content:space-between">
         <div class="row-gap">
           <b>MyUT</b>
-          <span class="upd-ver">v0.2.1</span>
+          <span class="upd-ver">v0.2.2</span>
           <span id="updatePill" class="upd-pill" hidden></span>
         </div>
         <button id="checkUpdateBtn" type="button" class="btn primary sm">检查更新</button>
