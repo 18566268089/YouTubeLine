@@ -124,41 +124,56 @@ internal object YouTubeApi {
         val body = JSONObject().put("context", webContext())
         if (continuation.isNotBlank()) {
             body.put("continuation", continuation)
-            return postInnerTube("browse", body)
+            if (category == "trending" || category == "tech") {
+                return postInnerTube("search", body)
+            }
+            val res = postInnerTube("browse", body)
+            if (res.has("error") && category == "home") {
+                return postInnerTube("search", body)
+            }
+            return res
         }
         when (category) {
-            "trending" -> body.put("browseId", "FEtrending")
+            "trending" -> {
+                body.put("query", "trending")
+                body.put("params", "EgIIAg==")
+                return postInnerTube("search", body)
+            }
             "music" -> body.put("browseId", "UC-9-kyTW8ZkZNDHQJ6FgpwQ")
             "gaming" -> body.put("browseId", "UCOpNcN46UbXVtpKMrmU4Abg")
             "movies" -> body.put("browseId", "UClgRkhTL3_hImCAmdLfDE4g")
             "news" -> body.put("browseId", "UCYfdidRxbB8Qhf0Nx7ioOYw")
             "tech" -> {
                 body.put("query", "technology review 4K")
+                body.put("params", "EgIIAw==")
                 return postInnerTube("search", body)
             }
             else -> body.put("browseId", "FEwhat_to_watch")
         }
         val res = postInnerTube("browse", body)
-        // If FEwhat_to_watch returns empty for anonymous region, gracefully fallback to FEtrending
-        if (category == "home" && !res.has("error") && !res.toString().contains("videoId")) {
-            val fallback = JSONObject().put("context", webContext()).put("browseId", "FEtrending")
-            return postInnerTube("browse", fallback)
+        // Anonymous FEwhat_to_watch often returns empty without watch history; FEtrending was retired by YouTube (HTTP 400).
+        // Fall back to verified popular weekly search feed instead.
+        if (category == "home" && (res.has("error") || !res.toString().contains("videoId"))) {
+            val fallback = JSONObject()
+                .put("context", webContext())
+                .put("query", "popular")
+                .put("params", "EgIIAw==")
+            return postInnerTube("search", fallback)
         }
         return res
     }
 
     private fun searchFilterParam(upload: String, duration: String, sort: String): String {
-        // Common YouTube search filter sp tokens
-        if (sort == "date" && upload.isBlank() && duration.isBlank()) return "CAI%3D"
-        if (sort == "views" && upload.isBlank() && duration.isBlank()) return "CAM%3D"
+        if (sort == "date" && upload.isBlank() && duration.isBlank()) return "CAI="
+        if (sort == "views" && upload.isBlank() && duration.isBlank()) return "CAM="
         return when {
-            upload == "today" -> "EgIIAg%3D%3D"
-            upload == "week" -> "EgIIAw%3D%3D"
-            upload == "month" -> "EgIIBA%3D%3D"
-            upload == "year" -> "EgIIBQ%3D%3D"
-            duration == "short" -> "EgIYAQ%3D%3D"
-            duration == "medium" -> "EgIYAw%3D%3D"
-            duration == "long" -> "EgIYAg%3D%3D"
+            upload == "today" -> "EgIIAg=="
+            upload == "week" -> "EgIIAw=="
+            upload == "month" -> "EgIIBA=="
+            upload == "year" -> "EgIIBQ=="
+            duration == "short" -> "EgIYAQ=="
+            duration == "medium" -> "EgIYAw=="
+            duration == "long" -> "EgIYAg=="
             else -> ""
         }
     }

@@ -149,40 +149,58 @@ final class YouTubeApi {
         var body: [String: Any] = ["context": webContext()]
         if !continuation.isEmpty {
             body["continuation"] = continuation
-            return postInnerTube(endpoint: "browse", payload: body)
+            if category == "trending" || category == "tech" {
+                return postInnerTube(endpoint: "search", payload: body)
+            }
+            let res = postInnerTube(endpoint: "browse", payload: body)
+            if res["error"] != nil && category == "home" {
+                return postInnerTube(endpoint: "search", payload: body)
+            }
+            return res
         }
         switch category {
-        case "trending": body["browseId"] = "FEtrending"
+        case "trending":
+            body["query"] = "trending"
+            body["params"] = "EgIIAg=="
+            return postInnerTube(endpoint: "search", payload: body)
         case "music": body["browseId"] = "UC-9-kyTW8ZkZNDHQJ6FgpwQ"
         case "gaming": body["browseId"] = "UCOpNcN46UbXVtpKMrmU4Abg"
         case "movies": body["browseId"] = "UClgRkhTL3_hImCAmdLfDE4g"
         case "news": body["browseId"] = "UCYfdidRxbB8Qhf0Nx7ioOYw"
         case "tech":
             body["query"] = "technology review 4K"
+            body["params"] = "EgIIAw=="
             return postInnerTube(endpoint: "search", payload: body)
         default:
             body["browseId"] = "FEwhat_to_watch"
         }
         let res = postInnerTube(endpoint: "browse", payload: body)
-        if category == "home", res["error"] == nil,
-           let raw = try? JSONSerialization.data(withJSONObject: res),
-           let str = String(data: raw, encoding: .utf8),
-           !str.contains("videoId") {
-            return postInnerTube(endpoint: "browse", payload: ["context": webContext(), "browseId": "FEtrending"])
+        let hasVideo: Bool = {
+            if res["error"] != nil { return false }
+            guard let raw = try? JSONSerialization.data(withJSONObject: res),
+                  let str = String(data: raw, encoding: .utf8) else { return false }
+            return str.contains("videoId")
+        }()
+        if category == "home" && !hasVideo {
+            return postInnerTube(endpoint: "search", payload: [
+                "context": webContext(),
+                "query": "popular",
+                "params": "EgIIAw=="
+            ])
         }
         return res
     }
 
     private func searchFilterParam(upload: String, duration: String, sort: String) -> String {
-        if sort == "date" && upload.isEmpty && duration.isEmpty { return "CAI%3D" }
-        if sort == "views" && upload.isEmpty && duration.isEmpty { return "CAM%3D" }
-        if upload == "today" { return "EgIIAg%3D%3D" }
-        if upload == "week" { return "EgIIAw%3D%3D" }
-        if upload == "month" { return "EgIIBA%3D%3D" }
-        if upload == "year" { return "EgIIBQ%3D%3D" }
-        if duration == "short" { return "EgIYAQ%3D%3D" }
-        if duration == "medium" { return "EgIYAw%3D%3D" }
-        if duration == "long" { return "EgIYAg%3D%3D" }
+        if sort == "date" && upload.isEmpty && duration.isEmpty { return "CAI=" }
+        if sort == "views" && upload.isEmpty && duration.isEmpty { return "CAM=" }
+        if upload == "today" { return "EgIIAg==" }
+        if upload == "week" { return "EgIIAw==" }
+        if upload == "month" { return "EgIIBA==" }
+        if upload == "year" { return "EgIIBQ==" }
+        if duration == "short" { return "EgIYAQ==" }
+        if duration == "medium" { return "EgIYAw==" }
+        if duration == "long" { return "EgIYAg==" }
         return ""
     }
 

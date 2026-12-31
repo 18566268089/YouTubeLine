@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal object AppUpdater {
     const val REPO = "18566268089/YouTubeLine"
-    private const val USER_AGENT = "MyUT-Updater/0.2.0"
+    private const val USER_AGENT = "MyUT-Updater/0.2.1"
     private val dlExecutor = Executors.newSingleThreadExecutor()
     private val gate = Any()
     private val cancelFlag = AtomicBoolean(false)
