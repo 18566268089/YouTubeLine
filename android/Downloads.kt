@@ -258,7 +258,7 @@ internal class DownloadManager(private val ctx: Context) {
 
     private fun downloadToFile(url: String, ua: String, dest: File, onProgress: (Double) -> Unit) {
         val part = File(dest.parentFile, dest.name + ".part")
-        val chunkSize = 2L * 1024L * 1024L
+        val chunkSize = 512L * 1024L
         val crRe = Regex("""bytes\s+(\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
         var currentUrl = url
         var pos = 0L

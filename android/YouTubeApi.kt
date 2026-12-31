@@ -391,7 +391,13 @@ internal object YouTubeApi {
                     val mime = f.optString("mimeType", "")
                     val bitrate = f.optInt("bitrate", 0)
                     if (mime.startsWith("audio/")) {
-                        val bonus = if (mime.contains("mp4a")) 500000 else 0
+                        val itag = f.optInt("itag", 0)
+                        if (itag == 139) continue // itag 139 frequently returns HTTP 403 on googlevideo CDN
+                        val bonus = when {
+                            itag == 140 -> 2_000_000
+                            mime.contains("mp4a") -> 500_000
+                            else -> 0
+                        }
                         if (bitrate + bonus > bestAudioBitrate) {
                             bestAudioBitrate = bitrate + bonus
                             bestAudioUrl = url

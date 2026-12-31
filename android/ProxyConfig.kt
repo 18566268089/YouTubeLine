@@ -118,13 +118,16 @@ internal class ProxyHttpDataSource(
     }
 
     companion object {
-        private const val CHUNK_SIZE = 2L * 1024L * 1024L // 2 MB bounded chunks
+        private const val VIDEO_CHUNK_SIZE = 1024L * 1024L       // 1 MB for googlevideo video
+        private const val AUDIO_CHUNK_SIZE = 512L * 1024L        // 512 KB for googlevideo audio (YouTube 403s >=2MB audio ranges)
+        private const val MIN_CHUNK_SIZE = 256L * 1024L
         private val CONTENT_RANGE_RE = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
     }
 
     private var currentUri: Uri? = null
     private var resolvedUrl: String = ""
     private var chunkedMode: Boolean = false
+    private var activeChunkSize: Long = VIDEO_CHUNK_SIZE
     private var conn: HttpURLConnection? = null
     private var input: InputStream? = null
     private var nextPos: Long = 0L
@@ -134,44 +137,57 @@ internal class ProxyHttpDataSource(
     private var opened = false
 
     private fun openChunk(start: Long, requestedLength: Long): HttpURLConnection {
-        var target = resolvedUrl
-        val rangeEnd = when {
-            requestedLength != C.LENGTH_UNSET.toLong() && !chunkedMode -> start + requestedLength - 1
-            chunkedMode -> {
-                val maxEnd = if (totalEndExclusive != C.LENGTH_UNSET.toLong()) totalEndExclusive - 1 else Long.MAX_VALUE
-                val desiredEnd = start + CHUNK_SIZE - 1
-                minOf(desiredEnd, maxEnd)
+        var chunkSize = activeChunkSize
+        var lastCode = 0
+        for (attempt in 0 until 2) {
+            var target = resolvedUrl
+            val rangeEnd = when {
+                requestedLength != C.LENGTH_UNSET.toLong() && !chunkedMode -> start + requestedLength - 1
+                chunkedMode -> {
+                    val maxEnd = if (totalEndExclusive != C.LENGTH_UNSET.toLong()) totalEndExclusive - 1 else Long.MAX_VALUE
+                    val desiredEnd = start + chunkSize - 1
+                    minOf(desiredEnd, maxEnd)
+                }
+                else -> -1L
             }
-            else -> -1L
-        }
 
-        for (hop in 0 until 6) {
-            val headers = LinkedHashMap<String, String>()
-            headers["User-Agent"] = userAgent
-            headers["Accept-Encoding"] = "identity"
-            headers.putAll(extraHeaders)
-            if (rangeEnd >= start) {
-                headers["Range"] = "bytes=$start-$rangeEnd"
-            } else if (start > 0) {
-                headers["Range"] = "bytes=$start-"
-            }
-            val c = ProxyConfig.openConnection(target, "GET", headers, 15000, 25000)
-            val code = c.responseCode
-            if (code in 301..303 || code == 307 || code == 308) {
-                val loc = c.getHeaderField("Location")
+            var redirected = false
+            for (hop in 0 until 6) {
+                val headers = LinkedHashMap<String, String>()
+                headers["User-Agent"] = userAgent
+                headers["Accept-Encoding"] = "identity"
+                headers.putAll(extraHeaders)
+                if (rangeEnd >= start) {
+                    headers["Range"] = "bytes=$start-$rangeEnd"
+                } else if (start > 0) {
+                    headers["Range"] = "bytes=$start-"
+                }
+                val c = ProxyConfig.openConnection(target, "GET", headers, 15000, 25000)
+                val code = c.responseCode
+                if (code in 301..303 || code == 307 || code == 308) {
+                    val loc = c.getHeaderField("Location")
+                    c.disconnect()
+                    if (loc.isNullOrBlank()) throw IOException("Empty redirect")
+                    target = URL(URL(target), loc).toString()
+                    resolvedUrl = target
+                    continue
+                }
+                if (code in 200..299) {
+                    activeChunkSize = chunkSize
+                    return c
+                }
                 c.disconnect()
-                if (loc.isNullOrBlank()) throw IOException("Empty redirect")
-                target = URL(URL(target), loc).toString()
-                resolvedUrl = target
-                continue
-            }
-            if (code !in 200..299) {
-                c.disconnect()
+                lastCode = code
+                if (chunkedMode && code == 403 && chunkSize > MIN_CHUNK_SIZE) {
+                    chunkSize = maxOf(MIN_CHUNK_SIZE, chunkSize / 2)
+                    redirected = true
+                    break
+                }
                 throw IOException("HTTP $code")
             }
-            return c
+            if (!redirected) break
         }
-        throw IOException("Too many redirects")
+        throw IOException("HTTP $lastCode")
     }
 
     private fun closeCurrentStream(forceDisconnect: Boolean = false) {
@@ -188,6 +204,12 @@ internal class ProxyHttpDataSource(
         resolvedUrl = dataSpec.uri.toString()
         val host = dataSpec.uri.host?.lowercase() ?: ""
         chunkedMode = host.endsWith("googlevideo.com")
+        val lowerUrl = resolvedUrl.lowercase()
+        activeChunkSize = if (lowerUrl.contains("mime=audio") || lowerUrl.contains("mime%3daudio")) {
+            AUDIO_CHUNK_SIZE
+        } else {
+            VIDEO_CHUNK_SIZE
+        }
         nextPos = dataSpec.position
         totalEndExclusive = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
             dataSpec.position + dataSpec.length

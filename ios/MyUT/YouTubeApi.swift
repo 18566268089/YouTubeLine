@@ -417,7 +417,10 @@ final class YouTubeApi {
                           let mime = f["mimeType"] as? String else { continue }
                     let bitrate = f["bitrate"] as? Int ?? 0
                     if mime.hasPrefix("audio/") {
-                        let score = bitrate + (mime.contains("mp4a") ? 600_000 : 0)
+                        let itag = f["itag"] as? Int ?? 0
+                        if itag == 139 { continue }
+                        let bonus = itag == 140 ? 2_000_000 : (mime.contains("mp4a") ? 600_000 : 0)
+                        let score = bitrate + bonus
                         if score > bestAudioScore {
                             bestAudioScore = score
                             bestAudioUrl = url

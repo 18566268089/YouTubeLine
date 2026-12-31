@@ -806,7 +806,7 @@
   // ---- Settings ----
   function openSettings() {
     const p = library.getState().prefs;
-    $('envBanner').textContent = `MyUT v0.2.6 · ${platform.name}`;
+    $('envBanner').textContent = `MyUT v0.2.7 · ${platform.name}`;
     $('prefTheme').value = p.theme || 'dark';
     $('prefProxyMode').value = p.proxyMode || 'system';
     $('prefProxyType').value = p.proxyType || 'http';

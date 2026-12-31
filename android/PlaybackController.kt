@@ -66,6 +66,8 @@ internal class PlaybackController(
     @Volatile private var isAudioOnly: Boolean = false
     @Volatile private var activeSessionSeq: Int = 0
     @Volatile private var endedSent: Boolean = false
+    @Volatile private var lastError: String = ""
+    @Volatile private var fallbackTried: Boolean = false
     @Volatile private var videoWidth: Int = 16
     @Volatile private var videoHeight: Int = 9
     @Volatile private var stageWidth: Int = 1
@@ -110,6 +112,7 @@ internal class PlaybackController(
         p.setVideoTextureView(texture)
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) lastError = ""
                 if (playbackState == Player.STATE_ENDED && !endedSent) {
                     endedSent = true
                     emitEvent("playback", stateJson(ended = true))
@@ -120,6 +123,7 @@ internal class PlaybackController(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) lastError = ""
                 syncNotification()
                 emitEvent("playback", stateJson())
             }
@@ -133,7 +137,17 @@ internal class PlaybackController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                emitEvent("playback", stateJson().put("error", error.errorCodeName))
+                val res = resolved
+                val muxed = res?.variants?.firstOrNull { !it.isHls && it.audioUrl.isBlank() }
+                if (!fallbackTried && muxed != null && !isAudioOnly) {
+                    fallbackTried = true
+                    lastError = ""
+                    loadVariantOnUi(muxed, (exo?.currentPosition ?: 0L) / 1000.0, exo?.playbackParameters?.speed ?: 1f)
+                    return
+                }
+                val causeMsg = error.cause?.message?.take(40) ?: ""
+                lastError = if (causeMsg.isNotBlank()) "${error.errorCodeName} ($causeMsg)" else error.errorCodeName
+                emitEvent("playback", stateJson())
             }
         })
         exo = p
@@ -248,6 +262,7 @@ internal class PlaybackController(
             else -> ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(Uri.parse(variant.videoUrl)))
         }
         endedSent = false
+        lastError = ""
         currentQuality = variant.label
         p.setMediaSource(source)
         p.playbackParameters = PlaybackParameters(speed.coerceIn(0.25f, 3f))
@@ -272,6 +287,8 @@ internal class PlaybackController(
                 bgPlayEnabled = args.optBoolean("bgPlay", true)
                 autoPipEnabled = args.optBoolean("autoPip", true)
                 isAudioOnly = audioOnly
+                fallbackTried = false
+                lastError = ""
                 val seq = ++activeSessionSeq
 
                 val res = YouTubeApi.resolvePlayback(videoId)
@@ -347,7 +364,13 @@ internal class PlaybackController(
             }
 
             "resume" -> {
-                activity.runOnUiThread { exo?.playWhenReady = true }
+                activity.runOnUiThread {
+                    exo?.let { p ->
+                        if (p.playbackState == Player.STATE_IDLE) p.prepare()
+                        else if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+                        p.playWhenReady = true
+                    }
+                }
                 JSONObject().put("ok", true).put("playing", true)
             }
 
@@ -482,6 +505,7 @@ internal class PlaybackController(
                 .put("engine", currentEngine)
                 .put("fullscreen", isFullscreen)
                 .put("ended", ended)
+                .put("error", lastError)
             latch.countDown()
         }
         runCatching { latch.await(400, java.util.concurrent.TimeUnit.MILLISECONDS) }

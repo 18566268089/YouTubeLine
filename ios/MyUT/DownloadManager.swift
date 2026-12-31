@@ -238,7 +238,7 @@ final class DownloadManager {
         let fh = try FileHandle(forWritingTo: part)
         defer { try? fh.close() }
 
-        let chunkSize: Int64 = 2 * 1024 * 1024
+        let chunkSize: Int64 = 512 * 1024
         var pos: Int64 = 0
         var total: Int64 = -1
 
