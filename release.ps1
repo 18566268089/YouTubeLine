@@ -85,8 +85,12 @@ if ($Token) { $env:GH_TOKEN = $Token }
 $notesTmp = Join-Path $dist 'release-notes.tmp.txt'
 [IO.File]::WriteAllText($notesTmp, $Notes.Trim() + "`n", [Text.UTF8Encoding]::new($false))
 try {
-  $existing = & $gh release view $tag --repo $Repo 2>$null
-  if ($LASTEXITCODE -eq 0) {
+  $prevErr = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $null = & $gh release view $tag --repo $Repo 2>&1
+  $existsCode = $LASTEXITCODE
+  $ErrorActionPreference = $prevErr
+  if ($existsCode -eq 0) {
     & $gh release edit $tag --repo $Repo --title "MyUT $tag" --notes-file $notesTmp
     if ($LASTEXITCODE) { throw 'gh release edit failed' }
     & $gh release upload $tag @assets --repo $Repo --clobber
