@@ -42,7 +42,11 @@ internal class PlaybackController(
     private val emitEvent: (String, JSONObject) -> Unit
 ) {
     private val resolverPool = Executors.newSingleThreadExecutor()
-    private val texture = TextureView(activity).apply { visibility = View.GONE }
+    private val videoStage = FrameLayout(activity).apply {
+        setBackgroundColor(android.graphics.Color.BLACK)
+        visibility = View.GONE
+    }
+    private val texture = TextureView(activity)
     private var exo: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private var audioFocusReq: AudioFocusRequest? = null
@@ -70,7 +74,8 @@ internal class PlaybackController(
     }
 
     init {
-        container.addView(texture, 0, FrameLayout.LayoutParams(1, 1))
+        videoStage.addView(texture, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        container.addView(videoStage, 0, FrameLayout.LayoutParams(1, 1))
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else activity.registerReceiver(noisyReceiver, filter)
@@ -218,7 +223,7 @@ internal class PlaybackController(
         p.prepare()
         if (startSec > 1.0) p.seekTo((startSec * 1000).toLong())
         p.playWhenReady = true
-        texture.visibility = if (isAudioOnly) View.GONE else View.VISIBLE
+        videoStage.visibility = if (isAudioOnly) View.GONE else View.VISIBLE
         syncNotification()
     }
 
@@ -286,7 +291,7 @@ internal class PlaybackController(
                     p.playbackParameters = PlaybackParameters(speed.coerceIn(0.25f, 3f))
                     p.prepare()
                     p.playWhenReady = true
-                    texture.visibility = if (isAudioOnly) View.GONE else View.VISIBLE
+                    videoStage.visibility = if (isAudioOnly) View.GONE else View.VISIBLE
                     syncNotification()
                 }
                 JSONObject().put("ok", true).put("quality", if (isAudioOnly) "纯音频" else "本地").put("engine", "离线本地")
@@ -336,15 +341,15 @@ internal class PlaybackController(
                 val h = (args.optDouble("h", 0.0) * dpr).toInt().coerceAtLeast(1)
                 activity.runOnUiThread {
                     if (!visible) {
-                        texture.visibility = View.GONE
+                        videoStage.visibility = View.GONE
                     } else {
-                        val lp = (texture.layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(w, h)
+                        val lp = (videoStage.layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(w, h)
                         lp.width = w
                         lp.height = h
                         lp.leftMargin = x
                         lp.topMargin = y
-                        texture.layoutParams = lp
-                        texture.visibility = View.VISIBLE
+                        videoStage.layoutParams = lp
+                        videoStage.visibility = View.VISIBLE
                     }
                 }
                 JSONObject().put("ok", true)
@@ -417,7 +422,7 @@ internal class PlaybackController(
         resolved = null
         exo?.stop()
         exo?.clearMediaItems()
-        texture.visibility = View.GONE
+        videoStage.visibility = View.GONE
         if (isFullscreen) {
             isFullscreen = false
             applyFullscreen(false)

@@ -165,6 +165,11 @@ const player = (() => {
     if (typeof st.fullscreen === 'boolean') fullscreen = st.fullscreen;
     if (st.quality) activeQuality = st.quality;
     if (st.engine) sourceEngine = st.engine;
+    if (st.error) {
+      buffering = false;
+      playing = false;
+      sourceEngine = '播放异常: ' + st.error;
+    }
 
     const now = Date.now();
     if (now - lastSavedTick > 5000 && positionSec > 3) {

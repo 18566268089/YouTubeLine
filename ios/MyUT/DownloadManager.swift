@@ -232,44 +232,67 @@ final class DownloadManager {
     }
 
     private func downloadFile(url: URL, userAgent: String, to dest: URL, onProgress: @escaping (Double) -> Void) throws {
-        var req = URLRequest(url: url, timeoutInterval: 60)
-        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        let sem = DispatchSemaphore(value: 0)
-        var dlErr: Error?
-        var tmpFile: URL?
+        let part = dest.appendingPathExtension("part")
+        try? FileManager.default.removeItem(at: part)
+        FileManager.default.createFile(atPath: part.path, contents: nil)
+        let fh = try FileHandle(forWritingTo: part)
+        defer { try? fh.close() }
 
-        let task = ProxyConfig.shared.session.downloadTask(with: req) { loc, resp, err in
-            if let err = err { dlErr = err }
-            else if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                dlErr = NSError(domain: "MyUT.DL", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
-            } else if let loc = loc {
-                let copy = dest.appendingPathExtension("part")
-                try? FileManager.default.removeItem(at: copy)
-                do {
-                    try FileManager.default.moveItem(at: loc, to: copy)
-                    tmpFile = copy
-                } catch { dlErr = error }
+        let chunkSize: Int64 = 2 * 1024 * 1024
+        var pos: Int64 = 0
+        var total: Int64 = -1
+
+        do {
+            while true {
+                if isCancelled() {
+                    throw NSError(domain: "MyUT.DL", code: -999, userInfo: [NSLocalizedDescriptionKey: "已取消"])
+                }
+                if total > 0 && pos >= total { break }
+                let end = total > 0 ? min(pos + chunkSize - 1, total - 1) : (pos + chunkSize - 1)
+                let headers = [
+                    "User-Agent": userAgent,
+                    "Range": "bytes=\(pos)-\(end)"
+                ]
+                var req = URLRequest(url: url, timeoutInterval: 45)
+                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+
+                let sem = DispatchSemaphore(value: 0)
+                var statusCode = 0
+                var chunkData = Data()
+                var contentRange: String?
+                var reqErr: Error?
+                let task = ProxyConfig.shared.session.dataTask(with: req) { data, resp, err in
+                    if let http = resp as? HTTPURLResponse {
+                        statusCode = http.statusCode
+                        contentRange = http.value(forHTTPHeaderField: "Content-Range")
+                    }
+                    if let d = data { chunkData = d }
+                    reqErr = err
+                    sem.signal()
+                }
+                task.resume()
+                sem.wait()
+                if let err = reqErr { throw err }
+                guard (200...299).contains(statusCode) else {
+                    throw NSError(domain: "MyUT.DL", code: statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(statusCode)"])
+                }
+                if let cr = contentRange,
+                   let slash = cr.lastIndex(of: "/"),
+                   let parsed = Int64(cr[cr.index(after: slash)...]) {
+                    total = parsed
+                }
+                if chunkData.isEmpty { break }
+                fh.write(chunkData)
+                pos += Int64(chunkData.count)
+                if total > 0 { onProgress(Double(pos) * 100.0 / Double(total)) }
+                if statusCode == 200 || (total > 0 && pos >= total) { break }
             }
-            sem.signal()
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.moveItem(at: part, to: dest)
+        } catch {
+            try? FileManager.default.removeItem(at: part)
+            throw error
         }
-        let obs = task.progress.observe(\.fractionCompleted) { prog, _ in
-            onProgress(prog.fractionCompleted * 100.0)
-        }
-        task.resume()
-        while sem.wait(timeout: .now() + 0.3) == .timedOut {
-            if isCancelled() {
-                task.cancel()
-                obs.invalidate()
-                throw NSError(domain: "MyUT.DL", code: -999, userInfo: [NSLocalizedDescriptionKey: "已取消"])
-            }
-        }
-        obs.invalidate()
-        if let err = dlErr { throw err }
-        guard let part = tmpFile else {
-            throw NSError(domain: "MyUT.DL", code: -1, userInfo: [NSLocalizedDescriptionKey: "未收到数据"])
-        }
-        try? FileManager.default.removeItem(at: dest)
-        try FileManager.default.moveItem(at: part, to: dest)
     }
 
     private func muxMP4(videoUrl: URL, audioUrl: URL, outputUrl: URL) throws {

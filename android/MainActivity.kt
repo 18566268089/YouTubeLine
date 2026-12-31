@@ -43,6 +43,16 @@ class MainActivity : Activity() {
 
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0F1014"))
+            setOnApplyWindowInsetsListener { view, insets ->
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
+                insets
+            }
         }
         web = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)

@@ -41,7 +41,7 @@ internal object ProxyConfig {
                 val pType = if (s.type == "socks5") Proxy.Type.SOCKS else Proxy.Type.HTTP
                 Proxy(pType, InetSocketAddress.createUnresolved(s.host, s.port))
             }
-            else -> null // follow system default proxy
+            else -> null
         }
     }
 
@@ -81,7 +81,9 @@ internal object ProxyConfig {
                 }
                 val code = conn.responseCode
                 if (code in 301..303 || code == 307 || code == 308) {
-                    val loc = conn.getHeaderField("Location") ?: return code to ByteArray(0)
+                    val loc = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (loc.isNullOrBlank()) return code to ByteArray(0)
                     target = URL(URL(target), loc).toString()
                     return@repeat
                 }
@@ -99,7 +101,9 @@ internal object ProxyConfig {
 }
 
 /**
- * Proxy-aware Media3 DataSource supporting Range seeks and YouTube CDN redirects.
+ * Proxy-aware Media3 DataSource that chunks googlevideo.com requests into bounded 2 MB HTTP Ranges.
+ * YouTube's googlevideo CDN rejects unbounded requests (no Range or bytes=0-) with HTTP 403/416
+ * on ANDROID_VR/IOS streams, while bounded 2 MB Range requests reliably return HTTP 206.
  */
 internal class ProxyHttpDataSource(
     private val userAgent: String,
@@ -113,28 +117,43 @@ internal class ProxyHttpDataSource(
         override fun createDataSource(): DataSource = ProxyHttpDataSource(userAgent, extraHeaders)
     }
 
+    companion object {
+        private const val CHUNK_SIZE = 2L * 1024L * 1024L // 2 MB bounded chunks
+        private val CONTENT_RANGE_RE = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+    }
+
     private var currentUri: Uri? = null
+    private var resolvedUrl: String = ""
+    private var chunkedMode: Boolean = false
     private var conn: HttpURLConnection? = null
     private var input: InputStream? = null
-    private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
+    private var nextPos: Long = 0L
+    private var totalEndExclusive: Long = C.LENGTH_UNSET.toLong()
+    private var totalRemaining: Long = C.LENGTH_UNSET.toLong()
+    private var chunkRemaining: Long = C.LENGTH_UNSET.toLong()
     private var opened = false
 
-    override fun open(dataSpec: DataSpec): Long {
-        currentUri = dataSpec.uri
-        transferInitializing(dataSpec)
-        var target = dataSpec.uri.toString()
-        var responseConn: HttpURLConnection? = null
+    private fun openChunk(start: Long, requestedLength: Long): HttpURLConnection {
+        var target = resolvedUrl
+        val rangeEnd = when {
+            requestedLength != C.LENGTH_UNSET.toLong() && !chunkedMode -> start + requestedLength - 1
+            chunkedMode -> {
+                val maxEnd = if (totalEndExclusive != C.LENGTH_UNSET.toLong()) totalEndExclusive - 1 else Long.MAX_VALUE
+                val desiredEnd = start + CHUNK_SIZE - 1
+                minOf(desiredEnd, maxEnd)
+            }
+            else -> -1L
+        }
 
         for (hop in 0 until 6) {
             val headers = LinkedHashMap<String, String>()
             headers["User-Agent"] = userAgent
             headers["Accept-Encoding"] = "identity"
             headers.putAll(extraHeaders)
-            if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                val rangeEnd = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                    (dataSpec.position + dataSpec.length - 1).toString()
-                } else ""
-                headers["Range"] = "bytes=${dataSpec.position}-$rangeEnd"
+            if (rangeEnd >= start) {
+                headers["Range"] = "bytes=$start-$rangeEnd"
+            } else if (start > 0) {
+                headers["Range"] = "bytes=$start-"
             }
             val c = ProxyConfig.openConnection(target, "GET", headers, 15000, 25000)
             val code = c.responseCode
@@ -143,49 +162,112 @@ internal class ProxyHttpDataSource(
                 c.disconnect()
                 if (loc.isNullOrBlank()) throw IOException("Empty redirect")
                 target = URL(URL(target), loc).toString()
+                resolvedUrl = target
                 continue
             }
             if (code !in 200..299) {
                 c.disconnect()
                 throw IOException("HTTP $code")
             }
-            responseConn = c
-            break
+            return c
         }
+        throw IOException("Too many redirects")
+    }
 
-        val c = responseConn ?: throw IOException("Too many redirects")
+    private fun closeCurrentStream(forceDisconnect: Boolean = false) {
+        try { input?.close() } catch (_: Exception) {}
+        if (forceDisconnect) {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+        input = null
+        conn = null
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        currentUri = dataSpec.uri
+        resolvedUrl = dataSpec.uri.toString()
+        val host = dataSpec.uri.host?.lowercase() ?: ""
+        chunkedMode = host.endsWith("googlevideo.com")
+        nextPos = dataSpec.position
+        totalEndExclusive = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            dataSpec.position + dataSpec.length
+        } else C.LENGTH_UNSET.toLong()
+
+        transferInitializing(dataSpec)
+        val c = openChunk(nextPos, dataSpec.length)
         conn = c
         input = c.inputStream
         opened = true
-        val contentLen = c.contentLengthLong
-        bytesRemaining = when {
-            dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
-            contentLen >= 0 -> contentLen
-            else -> C.LENGTH_UNSET.toLong()
+
+        val contentRange = c.getHeaderField("Content-Range")
+        val parsedTotal = contentRange?.let { CONTENT_RANGE_RE.find(it)?.groupValues?.get(3)?.toLongOrNull() }
+        val chunkLen = c.contentLengthLong
+        chunkRemaining = if (chunkLen >= 0) chunkLen else C.LENGTH_UNSET.toLong()
+
+        if (parsedTotal != null && parsedTotal > 0) {
+            val endExcl = if (totalEndExclusive != C.LENGTH_UNSET.toLong()) minOf(totalEndExclusive, parsedTotal) else parsedTotal
+            totalEndExclusive = endExcl
+            totalRemaining = (endExcl - nextPos).coerceAtLeast(0L)
+        } else if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            totalRemaining = dataSpec.length
+        } else if (!chunkedMode && chunkLen >= 0) {
+            totalRemaining = chunkLen
+        } else {
+            totalRemaining = C.LENGTH_UNSET.toLong()
         }
+
         transferStarted(dataSpec)
-        return bytesRemaining
+        return totalRemaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
-        val toRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length
-        else minOf(length.toLong(), bytesRemaining).toInt()
-        val read = input?.read(buffer, offset, toRead) ?: C.RESULT_END_OF_INPUT
-        if (read == -1) return C.RESULT_END_OF_INPUT
-        if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= read
-        bytesTransferred(read)
-        return read
+        if (totalRemaining == 0L) return C.RESULT_END_OF_INPUT
+
+        while (true) {
+            if (chunkedMode && chunkRemaining == 0L) {
+                closeCurrentStream(false)
+                if (totalRemaining == 0L) return C.RESULT_END_OF_INPUT
+                if (totalEndExclusive != C.LENGTH_UNSET.toLong() && nextPos >= totalEndExclusive) {
+                    totalRemaining = 0L
+                    return C.RESULT_END_OF_INPUT
+                }
+                val c = openChunk(nextPos, C.LENGTH_UNSET.toLong())
+                conn = c
+                input = c.inputStream
+                val cl = c.contentLengthLong
+                chunkRemaining = if (cl >= 0) cl else C.LENGTH_UNSET.toLong()
+                if (chunkRemaining == 0L) return C.RESULT_END_OF_INPUT
+            }
+
+            var toRead = length
+            if (totalRemaining != C.LENGTH_UNSET.toLong()) toRead = minOf(toRead.toLong(), totalRemaining).toInt()
+            if (chunkRemaining != C.LENGTH_UNSET.toLong()) toRead = minOf(toRead.toLong(), chunkRemaining).toInt()
+            if (toRead <= 0) {
+                if (chunkedMode) { chunkRemaining = 0L; continue }
+                return C.RESULT_END_OF_INPUT
+            }
+
+            val n = input?.read(buffer, offset, toRead) ?: -1
+            if (n == -1) {
+                if (chunkedMode && (totalRemaining == C.LENGTH_UNSET.toLong() || totalRemaining > 0L)) {
+                    chunkRemaining = 0L
+                    continue
+                }
+                return C.RESULT_END_OF_INPUT
+            }
+            nextPos += n
+            if (chunkRemaining != C.LENGTH_UNSET.toLong()) chunkRemaining -= n
+            if (totalRemaining != C.LENGTH_UNSET.toLong()) totalRemaining -= n
+            bytesTransferred(n)
+            return n
+        }
     }
 
     override fun getUri(): Uri? = currentUri
 
     override fun close() {
-        try { input?.close() } catch (_: Exception) {}
-        try { conn?.disconnect() } catch (_: Exception) {}
-        input = null
-        conn = null
+        closeCurrentStream(true)
         if (opened) {
             opened = false
             transferEnded()

@@ -258,32 +258,65 @@ internal class DownloadManager(private val ctx: Context) {
 
     private fun downloadToFile(url: String, ua: String, dest: File, onProgress: (Double) -> Unit) {
         val part = File(dest.parentFile, dest.name + ".part")
+        val chunkSize = 2L * 1024L * 1024L
+        val crRe = Regex("""bytes\s+(\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
         var currentUrl = url
-        var conn = ProxyConfig.openConnection(currentUrl, "GET", mapOf("User-Agent" to ua), 15000, 30000)
-        for (hop in 0 until 5) {
-            val code = conn.responseCode
-            if (code in 301..303 || code == 307 || code == 308) {
-                val loc = conn.getHeaderField("Location") ?: break
-                conn.disconnect()
-                currentUrl = java.net.URL(java.net.URL(currentUrl), loc).toString()
-                conn = ProxyConfig.openConnection(currentUrl, "GET", mapOf("User-Agent" to ua), 15000, 30000)
-            } else break
-        }
+        var pos = 0L
+        var total = -1L
+        val buf = ByteArray(64 * 1024)
         try {
-            val code = conn.responseCode
-            if (code !in 200..299) throw IllegalStateException("HTTP $code")
-            val total = conn.contentLengthLong
-            val buf = ByteArray(64 * 1024)
-            var downloaded = 0L
-            conn.inputStream.use { input ->
-                FileOutputStream(part).use { out ->
-                    while (true) {
-                        if (cancelled.get()) throw IllegalStateException("已取消")
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        downloaded += n
-                        if (total > 0) onProgress((downloaded * 100.0) / total)
+            FileOutputStream(part).use { out ->
+                while (true) {
+                    if (cancelled.get()) throw IllegalStateException("已取消")
+                    val end = if (total > 0) minOf(pos + chunkSize - 1, total - 1) else (pos + chunkSize - 1)
+                    if (total > 0 && pos >= total) break
+
+                    var conn = ProxyConfig.openConnection(
+                        currentUrl,
+                        "GET",
+                        mapOf("User-Agent" to ua, "Range" to "bytes=$pos-$end"),
+                        15000,
+                        30000
+                    )
+                    for (hop in 0 until 5) {
+                        val code = conn.responseCode
+                        if (code in 301..303 || code == 307 || code == 308) {
+                            val loc = conn.getHeaderField("Location") ?: break
+                            conn.disconnect()
+                            currentUrl = java.net.URL(java.net.URL(currentUrl), loc).toString()
+                            conn = ProxyConfig.openConnection(
+                                currentUrl,
+                                "GET",
+                                mapOf("User-Agent" to ua, "Range" to "bytes=$pos-$end"),
+                                15000,
+                                30000
+                            )
+                        } else break
+                    }
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                        val cr = conn.getHeaderField("Content-Range")
+                        val parsedTotal = cr?.let { crRe.find(it)?.groupValues?.get(3)?.toLongOrNull() }
+                        if (parsedTotal != null && parsedTotal > 0) total = parsedTotal
+                        else if (code == 200 && conn.contentLengthLong > 0) total = conn.contentLengthLong
+
+                        var readInChunk = 0L
+                        conn.inputStream.use { input ->
+                            while (true) {
+                                if (cancelled.get()) throw IllegalStateException("已取消")
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                pos += n
+                                readInChunk += n
+                                if (total > 0) onProgress((pos * 100.0) / total)
+                            }
+                        }
+                        if (code == 200 || readInChunk == 0L) break
+                        if (total > 0 && pos >= total) break
+                    } finally {
+                        conn.disconnect()
                     }
                 }
             }
@@ -292,8 +325,6 @@ internal class DownloadManager(private val ctx: Context) {
         } catch (e: Exception) {
             part.delete()
             throw e
-        } finally {
-            conn.disconnect()
         }
     }
 

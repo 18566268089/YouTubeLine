@@ -433,6 +433,13 @@ button { cursor: pointer; }
 
 /* Player Sheet */
 body.native-video, body.native-video #app { background: transparent; }
+body.native-video #topbar,
+body.native-video #content,
+body.native-video #bottomNav,
+body.native-video #miniPlayer {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 .player-sheet {
   position: fixed;
   inset: 0;
