@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>MyUT 0.2.8</title>
+<title>MyUT 0.3.0</title>
 <style>/*STYLE*/</style>
 </head>
 <body data-theme="dark">
@@ -343,7 +343,7 @@
       <div class="row-gap" style="justify-content:space-between">
         <div class="row-gap">
           <b>MyUT</b>
-          <span class="upd-ver">v0.2.8</span>
+          <span class="upd-ver">v0.3.0</span>
           <span id="updatePill" class="upd-pill" hidden></span>
         </div>
         <button id="checkUpdateBtn" type="button" class="btn primary sm">检查更新</button>
@@ -388,6 +388,20 @@
     <button id="actionClose" type="button" class="chip-btn">关闭</button>
   </div>
   <div id="actionList" class="action-list"></div>
+</dialog>
+
+<!-- TEXT INPUT MODAL (replaces window.prompt for Android/iOS WebView reliability) -->
+<dialog id="inputModal" class="sheet-dialog">
+  <div class="sheet-head">
+    <h3 id="inputTitle"></h3>
+    <button id="inputCancel" type="button" class="chip-btn">取消</button>
+  </div>
+  <form id="inputForm" style="display:flex;flex-direction:column;gap:12px">
+    <input id="inputField" type="text" maxlength="200" style="padding:10px 12px">
+    <div class="row-gap" style="justify-content:flex-end">
+      <button type="submit" class="btn primary sm">确定</button>
+    </div>
+  </form>
 </dialog>
 
 <div id="toast" class="toast" hidden role="status"></div>

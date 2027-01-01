@@ -26,6 +26,9 @@ test('ytUrl parses standard watch, youtu.be, shorts, live, bare ID, channel hand
   assert.deepStrictEqual(ytUrl.parseInput('https://www.youtube.com/@mkbhd'), { kind: 'channel', handle: '@mkbhd' });
   assert.deepStrictEqual(ytUrl.parseInput('UCBJycsmduvYEL83R_U4JriQ'), { kind: 'channel', channelId: 'UCBJycsmduvYEL83R_U4JriQ' });
   assert.strictEqual(ytUrl.parseInput('https://evil.example.com/watch?v=dQw4w9WgXcQ'), null);
+  // Plain 11-letter words must not hijack search as a video ID
+  assert.strictEqual(ytUrl.parseInput('programming'), null);
+  assert.strictEqual(ytUrl.parseInput('PLAYSTATION'), null);
 });
 
 // 2. InnerTube Feed Parsing & Ad Filtering
@@ -158,6 +161,14 @@ test('ytSubtitles parses json3/VTT/XML and aligns bilingual cues', () => {
   const xmlCues = ytSubtitles.parseXml('<transcript><text start="1.5" dur="2.0">Line &amp; 1</text></transcript>');
   assert.strictEqual(xmlCues.length, 1);
   assert.strictEqual(xmlCues[0].text, 'Line & 1');
+
+  // Overlapping ASR cues: earlier long cue must still be found after a shorter nested cue ends
+  const overlap = [
+    { start: 1.0, end: 5.0, text: 'Long background line' },
+    { start: 3.5, end: 4.2, text: 'Short overlap' },
+    { start: 4.8, end: 6.0, text: 'Next line' }
+  ];
+  assert.strictEqual(ytSubtitles.findCue(overlap, 4.5).text, 'Long background line');
 });
 
 // 6. Verify modules.json & shared HTML syntax integrity

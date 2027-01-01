@@ -188,6 +188,10 @@ class MainActivity : Activity() {
                 }
                 JSONObject().put("ok", true)
             }
+            "minimizeApp" -> {
+                runOnUiThread { moveTaskToBack(true) }
+                JSONObject().put("ok", true)
+            }
             else -> JSONObject().put("error", "unknown_op")
         }
     }

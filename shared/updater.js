@@ -147,7 +147,7 @@ const updater = (() => {
         return res;
       }
       latestInfo = res;
-      try { localStorage.setItem(LAST_CHECK_KEY, String(Date.now())); } catch {}
+      library.updatePrefs({ lastUpdateCheck: Date.now() });
       if (res.hasUpdate) {
         const sizeTip = res.assetSize > 0 ? `（${fmtSize(res.assetSize)}）` : '';
         setPill('新版本 v' + res.latest, true);
@@ -302,8 +302,7 @@ const updater = (() => {
     autoChecked = true;
     const p = library.getState().prefs;
     if (p.autoCheckUpdate === false) return;
-    let last = 0;
-    try { last = Number(localStorage.getItem(LAST_CHECK_KEY)) || 0; } catch {}
+    const last = Number(p.lastUpdateCheck) || 0;
     if (Date.now() - last < CHECK_INTERVAL_MS) return;
     setTimeout(() => check(true), 4000);
   }

@@ -1,7 +1,7 @@
 // Dual-platform native RPC bridge: Android (WebMessagePort) + iOS (WKWebView) + Test mock.
 const platform = (() => {
-  const isAndroid = typeof location !== 'undefined' && location.origin === 'https://myut.invalid';
   const isIOS = typeof window !== 'undefined' && !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.myut);
+  const isAndroid = !isIOS && typeof location !== 'undefined' && location.origin === 'https://myut.invalid';
   const mobile = isAndroid || isIOS;
   const listeners = new Set();
 
@@ -105,6 +105,7 @@ const platform = (() => {
     proxyTest: (args) => rpc('proxyTest', args || {}),
     setProxy: (args) => rpc('setProxy', args || {}),
     update: (args) => rpc('update', args || {}),
+    minimizeApp: () => rpc('minimizeApp', {}),
     copyText: (text) => rpc('copyText', { text }),
     openExternal: (url) => rpc('openExternal', { url })
   });

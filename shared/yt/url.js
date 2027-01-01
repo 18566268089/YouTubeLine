@@ -26,7 +26,9 @@ const ytUrl = (() => {
     if (typeof raw !== 'string') return null;
     const text = raw.trim();
     if (!text) return null;
-    if (isValidVideoId(text)) return { kind: 'video', videoId: text };
+    if (isValidVideoId(text) && !/^[a-z]{11}$/.test(text) && !/^[A-Z]{11}$/.test(text)) {
+      return { kind: 'video', videoId: text };
+    }
     if (isValidChannelId(text)) return { kind: 'channel', channelId: text };
     if (isValidHandle(text)) return { kind: 'channel', handle: text };
 

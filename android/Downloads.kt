@@ -174,6 +174,16 @@ internal class DownloadManager(private val ctx: Context) {
 
     private fun runActive() {
         val task = active ?: return
+        var lastNotifMs = 0L
+        var lastNotifPct = -10
+        fun notifyProgress(pct: Int) {
+            val now = System.currentTimeMillis()
+            if (now - lastNotifMs >= 1000L || kotlin.math.abs(pct - lastNotifPct) >= 2) {
+                lastNotifMs = now
+                lastNotifPct = pct
+                DownloadService.start(ctx, "${task.title} ($pct%)")
+            }
+        }
         try {
             DownloadService.start(ctx, "解析中：${task.title}")
             task.message = "正在解析媒体流..."
@@ -181,7 +191,7 @@ internal class DownloadManager(private val ctx: Context) {
                 ?: throw IllegalStateException("无法解析视频流（请检查代理）")
 
             val ext = if (task.mode == "audio") "m4a" else "mp4"
-            val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(50).ifBlank { task.videoId }
+            val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trim('.').take(50).ifBlank { task.videoId }
             val outName = "${safeTitle}_${task.videoId}.$ext"
             val outFile = File(dir, outName)
 
@@ -190,7 +200,7 @@ internal class DownloadManager(private val ctx: Context) {
                 task.message = "正在下载音频..."
                 downloadToFile(audio.audioUrl, audio.userAgent, outFile) { p ->
                     task.progress = p
-                    DownloadService.start(ctx, "${task.title} (${p.toInt()}%)")
+                    notifyProgress(p.toInt())
                 }
             } else {
                 val targetH = task.quality.replace("p", "", ignoreCase = true).toIntOrNull() ?: 1080
@@ -204,7 +214,7 @@ internal class DownloadManager(private val ctx: Context) {
                     task.message = "正在下载 ${picked.label} MP4..."
                     downloadToFile(picked.videoUrl, picked.userAgent, outFile) { p ->
                         task.progress = p
-                        DownloadService.start(ctx, "${task.title} (${p.toInt()}%)")
+                        notifyProgress(p.toInt())
                     }
                 } else {
                     val tmpV = File(dir, ".${task.videoId}.v.tmp")
@@ -213,15 +223,16 @@ internal class DownloadManager(private val ctx: Context) {
                         task.message = "下载视频轨 (${picked.label})..."
                         downloadToFile(picked.videoUrl, picked.userAgent, tmpV) { p ->
                             task.progress = p * 0.72
-                            DownloadService.start(ctx, "${task.title} (${task.progress.toInt()}%)")
+                            notifyProgress(task.progress.toInt())
                         }
                         task.message = "下载音频轨..."
                         downloadToFile(picked.audioUrl, picked.userAgent, tmpA) { p ->
                             task.progress = 72.0 + p * 0.20
-                            DownloadService.start(ctx, "${task.title} (${task.progress.toInt()}%)")
+                            notifyProgress(task.progress.toInt())
                         }
                         task.message = "正在封装 MP4..."
                         task.progress = 94.0
+                        DownloadService.start(ctx, "正在封装 MP4：${task.title}")
                         muxVideoAndAudio(tmpV, tmpA, outFile)
                         task.progress = 100.0
                     } finally {
@@ -250,8 +261,11 @@ internal class DownloadManager(private val ctx: Context) {
                 synchronized(lock) { failed.add(0, task) }
             }
         } finally {
-            synchronized(lock) { active = null }
-            if (waiting.isEmpty()) DownloadService.stop(ctx)
+            val stopSvc = synchronized(lock) {
+                active = null
+                waiting.isEmpty()
+            }
+            if (stopSvc) DownloadService.stop(ctx)
             kickNext()
         }
     }

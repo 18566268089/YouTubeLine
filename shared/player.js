@@ -143,7 +143,7 @@ const player = (() => {
       if (!currentVideo || usingEmbed) return;
       try {
         const st = await platform.playback({ action: 'state' });
-        if (!st || st.error) return;
+        if (!st || (st.error && !st.videoId)) return;
         handleNativeState(st);
       } catch {}
     }, 500);
@@ -240,7 +240,19 @@ const player = (() => {
           notify('ready');
           return;
         }
-      } catch {}
+        buffering = false;
+        playing = false;
+        sourceEngine = '离线播放失败: ' + ((res && res.error) || '文件不可用');
+        notify('state');
+        return;
+      } catch (e) {
+        if (mySeq !== loadSeq) return;
+        buffering = false;
+        playing = false;
+        sourceEngine = '离线播放异常: ' + (e && e.message || '');
+        notify('state');
+        return;
+      }
     }
 
     // 2. Parallel: start native stream resolve/play AND fetch detail (description, chapters, comments, related, subtitles)
@@ -288,7 +300,7 @@ const player = (() => {
       playing = true;
       buffering = false;
       startPoll();
-      if (Array.isArray(playRes.subtitles) && playRes.subtitles.length) {
+      if (!subtitleTracks.length && Array.isArray(playRes.subtitles) && playRes.subtitles.length) {
         loadSubtitles(playRes.subtitles);
       }
       notify('ready');

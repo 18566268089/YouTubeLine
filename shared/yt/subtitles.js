@@ -106,22 +106,26 @@ const ytSubtitles = (() => {
 
   function findCue(cues, timeSec) {
     if (!Array.isArray(cues) || !cues.length) return null;
-    let lo = 0, hi = cues.length - 1;
-    let best = null;
+    // Binary search for the rightmost cue with c.start <= timeSec
+    let lo = 0, hi = cues.length - 1, idx = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      const c = cues[mid];
-      if (timeSec < c.start) {
-        hi = mid - 1;
-      } else if (timeSec > c.end) {
+      if (cues[mid].start <= timeSec) {
+        idx = mid;
         lo = mid + 1;
       } else {
-        best = c;
-        // Prefer latest overlapping cue
-        lo = mid + 1;
+        hi = mid - 1;
       }
     }
-    return best;
+    if (idx < 0) return null;
+    // Scan backward briefly to handle overlapping ASR cues where an earlier cue extends past a shorter later cue
+    const limit = Math.max(0, idx - 8);
+    for (let i = idx; i >= limit; i--) {
+      const c = cues[i];
+      if (timeSec >= c.start && timeSec <= c.end) return c;
+      if (timeSec - c.start > 20) break;
+    }
+    return null;
   }
 
   function activeAt(primaryCues, secondaryCues, timeSec) {

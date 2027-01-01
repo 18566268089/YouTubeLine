@@ -6,6 +6,7 @@ import MediaPlayer
 final class PlaybackController: NSObject, AVPictureInPictureControllerDelegate {
     private weak var hostView: UIView?
     private let emitEvent: (String, [String: Any]) -> Void
+    var onFullscreenChanged: ((Bool) -> Void)?
     private let playerLayer = AVPlayerLayer()
     private var player: AVPlayer?
     private var pipController: AVPictureInPictureController?
@@ -77,18 +78,19 @@ final class PlaybackController: NSObject, AVPictureInPictureControllerDelegate {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    private func playableVideoVariants(_ res: ResolvedPlayback) -> [StreamVariant] {
+        // AVPlayer directly plays streams that contain both audio & video (native HLS or muxed progressive MP4).
+        res.variants.filter { $0.isHls || $0.audioUrl.isEmpty }
+    }
+
     private func pickVariant(res: ResolvedPlayback, requested: String, audioOnly: Bool) -> StreamVariant? {
-        if audioOnly { return res.audioStream ?? res.variants.first }
-        // AVPlayer excels at native HLS (adaptive bitrate + audio included)
-        if requested == "best" || requested == "auto" {
-            if let hls = res.variants.first(where: { $0.isHls }) { return hls }
-        }
-        if let exact = res.variants.first(where: { $0.label.caseInsensitiveCompare(requested) == .orderedSame }) {
+        if audioOnly { return res.audioStream ?? playableVideoVariants(res).first ?? res.variants.first }
+        let playable = playableVideoVariants(res)
+        if let exact = playable.first(where: { $0.label.caseInsensitiveCompare(requested) == .orderedSame }) {
             return exact
         }
-        // Prefer HLS or muxed MP4 directly playable by AVPlayer
-        if let hls = res.variants.first(where: { $0.isHls }) { return hls }
-        return res.variants.first(where: { $0.audioUrl.isEmpty }) ?? res.variants.first ?? res.audioStream
+        if let hls = playable.first(where: { $0.isHls }) { return hls }
+        return playable.first ?? res.audioStream
     }
 
     private func startAsset(url: URL, userAgent: String?, startSec: Double, speed: Float) {
@@ -170,10 +172,11 @@ final class PlaybackController: NSObject, AVPictureInPictureControllerDelegate {
             DispatchQueue.main.async {
                 self.startAsset(url: url, userAgent: picked.userAgent, startSec: startSec, speed: speed)
             }
+            let playableLabels = playableVideoVariants(res).map { $0.label }
             return [
                 "ok": true,
                 "quality": picked.label,
-                "qualities": res.variants.map { $0.label },
+                "qualities": playableLabels.isEmpty ? [picked.label] : playableLabels,
                 "engine": res.engine,
                 "durationSec": res.durationSec,
                 "subtitles": res.subtitles
@@ -259,7 +262,9 @@ final class PlaybackController: NSObject, AVPictureInPictureControllerDelegate {
             return ["ok": true]
 
         case "fullscreen":
-            isFullscreen = args["enabled"] as? Bool ?? false
+            let enabled = args["enabled"] as? Bool ?? false
+            isFullscreen = enabled
+            DispatchQueue.main.async { self.onFullscreenChanged?(enabled) }
             return ["ok": true]
 
         case "pip":
@@ -304,20 +309,26 @@ final class PlaybackController: NSObject, AVPictureInPictureControllerDelegate {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         playerLayer.isHidden = true
+        if isFullscreen {
+            isFullscreen = false
+            onFullscreenChanged?(false)
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     private func nullResolved() -> ResolvedPlayback? { nil }
 
-    private func stateDict(ended: Bool) -> [String: Any] {
+    private func readPlayerStateOnMain(ended: Bool) -> [String: Any] {
         var pos = 0.0
         var dur = 0.0
         var playing = false
         var buffering = false
+        var errMsg = ""
         if let p = player {
             playing = p.timeControlStatus == .playing
             buffering = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
             if let item = p.currentItem {
+                if item.status == .failed, let e = item.error { errMsg = e.localizedDescription }
                 let c = CMTimeGetSeconds(item.currentTime())
                 if c.isFinite && c >= 0 { pos = c }
                 let d = CMTimeGetSeconds(item.duration)
@@ -334,7 +345,13 @@ final class PlaybackController: NSObject, AVPictureInPictureControllerDelegate {
             "quality": currentQuality,
             "engine": currentEngine,
             "fullscreen": isFullscreen,
-            "ended": ended
+            "ended": ended,
+            "error": errMsg
         ]
+    }
+
+    private func stateDict(ended: Bool) -> [String: Any] {
+        if Thread.isMainThread { return readPlayerStateOnMain(ended: ended) }
+        return DispatchQueue.main.sync { readPlayerStateOnMain(ended: ended) }
     }
 }

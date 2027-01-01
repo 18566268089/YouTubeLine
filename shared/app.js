@@ -24,7 +24,9 @@
   let lastTapSide = '';
   let singleTapTimer = null;
   let longPressTimer = null;
+  let wasLongPress = false;
   let speedBeforeHold = 1;
+  let inputCallback = null;
 
   function toast(msg) {
     const el = $('toast');
@@ -122,6 +124,16 @@
   }
 
   // ---- Action Sheet Helper ----
+  function openInputDialog(title, placeholder, onSubmit) {
+    $('inputTitle').textContent = title;
+    const field = $('inputField');
+    field.value = '';
+    field.placeholder = placeholder || '';
+    inputCallback = onSubmit;
+    $('inputModal').showModal();
+    setTimeout(() => field.focus(), 60);
+  }
+
   function openActionSheet(title, actions) {
     $('actionTitle').textContent = title;
     const list = $('actionList');
@@ -541,8 +553,8 @@
         label: '删除',
         onClick: () => downloadsUI.removeFile(item.file)
       });
-      card.querySelector('.h-thumb').onclick = () => player.open(v, { offline: true, localFile: item.file, audioOnly: item.mode === 'audio' });
-      card.querySelector('.h-body').onclick = () => player.open(v, { offline: true, localFile: item.file, audioOnly: item.mode === 'audio' });
+      card.querySelector('.h-thumb').onclick = () => openVideo(v, { offline: true, localFile: item.file, audioOnly: item.mode === 'audio' });
+      card.querySelector('.h-body').onclick = () => openVideo(v, { offline: true, localFile: item.file, audioOnly: item.mode === 'audio' });
       comp.appendChild(card);
     }
   }
@@ -747,6 +759,15 @@
   player.onUpdate((type) => {
     const st = player.snapshot();
     if (type === 'open') {
+      $('pDescBox').hidden = true;
+      $('pDescText').textContent = '';
+      $('pChapters').innerHTML = '';
+      $('pRelatedList').innerHTML = '<div class="muted status-pad">正在加载相关推荐...</div>';
+      $('pCommentsList').innerHTML = '';
+      $('pCommentCount').textContent = '';
+      $('pCommentsMore').hidden = true;
+      $('pCommentsStatus').textContent = '正在加载评论...';
+      commentsUI.reset(st.video ? st.video.id : '', '');
       renderPlayerMeta();
       renderPlayerControls();
       syncViewportBounds();
@@ -821,7 +842,7 @@
   // ---- Settings ----
   function openSettings() {
     const p = library.getState().prefs;
-    $('envBanner').textContent = `MyUT v0.2.8 · ${platform.name}`;
+    $('envBanner').textContent = `MyUT v0.3.0 · ${platform.name}`;
     $('prefTheme').value = p.theme || 'dark';
     $('prefProxyMode').value = p.proxyMode || 'system';
     $('prefProxyType').value = p.proxyType || 'http';
@@ -856,6 +877,15 @@
     $('settingsBtn').onclick = openSettings;
     $('settingsClose').onclick = () => $('settingsModal').close();
     $('actionClose').onclick = () => $('actionModal').close();
+    $('inputCancel').onclick = () => { inputCallback = null; $('inputModal').close(); };
+    $('inputForm').onsubmit = e => {
+      e.preventDefault();
+      const val = $('inputField').value.trim();
+      const cb = inputCallback;
+      inputCallback = null;
+      $('inputModal').close();
+      if (val && cb) cb(val);
+    };
 
     $('searchForm').onsubmit = e => { e.preventDefault(); runSearch($('searchInput').value); };
     $('searchInput').onfocus = () => updateSuggestions($('searchInput').value);
@@ -898,11 +928,11 @@
 
     $('subRefreshBtn').onclick = () => renderSubsView(true);
     $('subAddBtn').onclick = () => {
-      const input = prompt('输入频道 @handle、UC开头的频道ID 或频道链接：');
-      if (!input) return;
-      const parsed = ytUrl.parseInput(input.trim());
-      if (parsed && parsed.kind === 'channel') openChannel(parsed);
-      else runSearch(input.trim());
+      openInputDialog('添加订阅频道', '输入 @handle、UC开头的频道ID 或频道链接', input => {
+        const parsed = ytUrl.parseInput(input);
+        if (parsed && parsed.kind === 'channel') openChannel(parsed);
+        else runSearch(input);
+      });
     };
 
     $('queuePlayAllBtn').onclick = () => {
@@ -916,10 +946,10 @@
       b.onclick = () => { activeMeTab = b.dataset.me; renderMeView(); };
     });
     $('newFolderBtn').onclick = () => {
-      const name = prompt('新建收藏分组名称：');
-      if (!name) return;
-      const f = library.createFolder(name);
-      if (f) { activeFolderId = f.id; renderMeView(); }
+      openInputDialog('新建收藏分组', '输入分组名称（最多 40 字）', name => {
+        const f = library.createFolder(name);
+        if (f) { activeFolderId = f.id; renderMeView(); toast('已创建分组「' + f.name + '」'); }
+      });
     };
     $('delFolderBtn').onclick = () => {
       if (library.deleteFolder(activeFolderId)) { activeFolderId = 'watch_later'; renderMeView(); toast('已删除分组'); }
@@ -936,10 +966,12 @@
 
     // Player gestures & controls
     $('playerGesture').addEventListener('pointerdown', e => {
-      if (e.target.closest('button, input')) return;
+      if (hudVisible && e.target.closest('button, input')) return;
+      wasLongPress = false;
       const st = player.snapshot();
       speedBeforeHold = st.speed;
       longPressTimer = setTimeout(() => {
+        wasLongPress = true;
         player.setSpeed(2);
         flashSeekToast('2x 倍速播放中');
       }, 450);
@@ -948,7 +980,7 @@
       if (longPressTimer) {
         clearTimeout(longPressTimer);
         longPressTimer = null;
-        if (player.snapshot().speed === 2 && speedBeforeHold !== 2) {
+        if (wasLongPress && player.snapshot().speed === 2 && speedBeforeHold !== 2) {
           player.setSpeed(speedBeforeHold);
         }
       }
@@ -956,6 +988,7 @@
     $('playerGesture').addEventListener('pointerup', endHold);
     $('playerGesture').addEventListener('pointercancel', endHold);
     $('playerGesture').addEventListener('click', e => {
+      if (wasLongPress) { wasLongPress = false; return; }
       if (hudVisible && e.target.closest('button, input')) return;
       const rect = $('playerGesture').getBoundingClientRect();
       const relX = (e.clientX - rect.left) / rect.width;
@@ -1142,14 +1175,16 @@
     // Handle Android back button via native event
     platform.onNativeEvent((ev) => {
       if (ev === 'back') {
-        for (const id of ['actionModal', 'updateDialog', 'settingsModal']) {
+        for (const id of ['inputModal', 'actionModal', 'updateDialog', 'settingsModal']) {
           const dlg = $(id);
           if (dlg && dlg.open) { dlg.close(); return; }
         }
         const st = player.snapshot();
         if (st.fullscreen) { player.toggleFullscreen(); return; }
         if (!$('playerSheet').hidden && !st.minimized) { player.minimize(); return; }
+        if (activeTab !== 'home') { switchTab('home'); return; }
         if (feedMode !== 'home') { loadHomeFeed(activeCategory, false); return; }
+        platform.minimizeApp().catch(() => {});
       }
     });
   }

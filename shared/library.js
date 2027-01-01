@@ -19,7 +19,8 @@ const library = (() => {
     autoCheckUpdate: true,
     updatePrerelease: false,
     updateProxy: '',
-    ignoredUpdateVersion: ''
+    ignoredUpdateVersion: '',
+    lastUpdateCheck: 0
   };
 
   function defaultState() {
@@ -243,14 +244,15 @@ const library = (() => {
   }
 
   // Watch History & Resume Progress
-  function recordWatch(video, progressSec = 0, durationSec = 0) {
+  function recordWatch(video, progressSec, durationSec = 0) {
     if (!state.prefs.recordHistory) return;
     const v = normalizeVideo(video);
     if (!v) return;
     if (durationSec > 0) v.durationSec = Math.floor(durationSec);
     const existingIdx = state.history.findIndex(h => h.id === v.id);
     const prevProgress = existingIdx >= 0 ? state.history[existingIdx].progressSec : 0;
-    const nextProgress = Math.max(0, Math.floor(progressSec || prevProgress || 0));
+    const rawProgress = (typeof progressSec === 'number' && Number.isFinite(progressSec)) ? progressSec : prevProgress;
+    const nextProgress = Math.max(0, Math.floor(rawProgress || 0));
     const entry = Object.assign(v, {
       progressSec: v.durationSec > 0 && nextProgress >= v.durationSec - 8 ? 0 : nextProgress,
       watchedAt: Date.now()

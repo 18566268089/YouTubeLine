@@ -39,8 +39,16 @@ async function main() {
   // History & resume position
   library.recordWatch(v1, 125, 300);
   assert.strictEqual(library.getResumeSec(v1.id), 125);
+  // Explicitly passing 0 (e.g. video completed) must reset saved resume position to 0
+  library.recordWatch(v1, 0, 300);
+  assert.strictEqual(library.getResumeSec(v1.id), 0);
   library.recordWatch(v1, 296, 300); // near end resets resume
   assert.strictEqual(library.getResumeSec(v1.id), 0);
+
+  // Verify platform.js checks iOS before Android (since iOS uses baseURL https://myut.invalid/)
+  const platformSrc = fs.readFileSync(path.join(root, 'shared/platform.js'), 'utf8');
+  assert.ok(platformSrc.indexOf('const isIOS') < platformSrc.indexOf('const isAndroid'), 'isIOS must be checked before isAndroid');
+  assert.ok(platformSrc.includes('!isIOS &&'), 'isAndroid must exclude isIOS');
 
   // Play queue
   library.addToQueue(v1);

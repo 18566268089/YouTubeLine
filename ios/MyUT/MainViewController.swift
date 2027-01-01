@@ -7,8 +7,10 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private let store = StateStore()
     private let downloads = DownloadManager()
     private let netQueue = DispatchQueue(label: "app.myut.net", attributes: .concurrent)
+    private var fullscreenMode = false
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var prefersStatusBarHidden: Bool { fullscreenMode }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -16,6 +18,17 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
         playback = PlaybackController(hostView: view) { [weak self] event, data in
             self?.emitEvent(event, data: data)
+        }
+        playback.onFullscreenChanged = { [weak self] enabled in
+            guard let self = self else { return }
+            self.fullscreenMode = enabled
+            self.setNeedsStatusBarAppearanceUpdate()
+            if #available(iOS 16.0, *), let scene = self.view.window?.windowScene {
+                let prefs = UIWindowScene.GeometryPreferences.iOS(
+                    interfaceOrientations: enabled ? .landscapeRight : .portrait
+                )
+                scene.requestGeometryUpdate(prefs) { _ in }
+            }
         }
 
         let cfg = WKWebViewConfiguration()
@@ -100,15 +113,23 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 DispatchQueue.main.async { UIApplication.shared.open(u) }
             }
             return ["ok": true]
+        case "minimizeApp":
+            return ["ok": true]
         default:
             return ["error": "unknown_op"]
         }
     }
 
+    private func sanitizeForJS(_ json: String) -> String {
+        json.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    }
+
     private func sendReply(id: Int, result: [String: Any]) {
         let payload: [String: Any] = ["id": id, "result": result]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
-              let json = String(data: data, encoding: .utf8) else { return }
+              let raw = String(data: data, encoding: .utf8) else { return }
+        let json = sanitizeForJS(raw)
         DispatchQueue.main.async {
             self.webView.evaluateJavaScript("window.__myutReply && window.__myutReply(\(json))", completionHandler: nil)
         }
@@ -116,7 +137,8 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     private func emitEvent(_ event: String, data: [String: Any]) {
         guard let d = try? JSONSerialization.data(withJSONObject: data),
-              let json = String(data: d, encoding: .utf8) else { return }
+              let raw = String(data: d, encoding: .utf8) else { return }
+        let json = sanitizeForJS(raw)
         DispatchQueue.main.async {
             self.webView.evaluateJavaScript("window.__myutEvent && window.__myutEvent('\(event)', \(json))", completionHandler: nil)
         }
